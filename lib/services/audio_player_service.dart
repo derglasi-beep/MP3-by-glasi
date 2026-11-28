@@ -8,16 +8,40 @@ import 'equalizer_service.dart';
 import 'settings_service.dart';
 
 class AudioPlayerService {
-  final AndroidEqualizer equalizer = AndroidEqualizer();
-  final AndroidLoudnessEnhancer loudnessEnhancer = AndroidLoudnessEnhancer();
-  late final AudioPlayer audio;
+  // Two persistent decks: crossfade swaps the active deck instead of
+  // reloading and seeking the incoming song at the end of the blend.
+  final AndroidEqualizer _equalizerA = AndroidEqualizer();
+  final AndroidEqualizer _equalizerB = AndroidEqualizer();
+  final AndroidLoudnessEnhancer _loudnessA = AndroidLoudnessEnhancer();
+  final AndroidLoudnessEnhancer _loudnessB = AndroidLoudnessEnhancer();
+  late final AudioPlayer _deckA;
+  late final AudioPlayer _deckB;
+  late AudioPlayer _activeDeck;
+  AudioPlayer get audio => _activeDeck;
+  AndroidEqualizer get equalizer =>
+      identical(audio, _deckA) ? _equalizerA : _equalizerB;
+  AndroidLoudnessEnhancer get loudnessEnhancer =>
+      identical(audio, _deckA) ? _loudnessA : _loudnessB;
+  AndroidEqualizer _equalizerFor(AudioPlayer deck) =>
+      identical(deck, _deckA) ? _equalizerA : _equalizerB;
+  AndroidLoudnessEnhancer _loudnessFor(AudioPlayer deck) =>
+      identical(deck, _deckA) ? _loudnessA : _loudnessB;
+  AudioPlayer get _inactiveDeck =>
+      identical(audio, _deckA) ? _deckB : _deckA;
   final List<Track> queue = [];
   final List<int> _history = [];
   final StreamController<Track?> _trackController = StreamController.broadcast();
   final StreamController<List<Track>> _queueController = StreamController.broadcast();
   final StreamController<String> _errorController = StreamController.broadcast();
-  late final StreamSubscription<PlayerState> _stateSub;
-  late final StreamSubscription<Duration> _positionSub;
+  late StreamSubscription<PlayerState> _stateSub;
+  late StreamSubscription<Duration> _positionSub;
+  late StreamSubscription<Duration?> _durationSub;
+  final StreamController<PlayerState> _playerStateController =
+      StreamController<PlayerState>.broadcast();
+  final StreamController<Duration> _positionController =
+      StreamController<Duration>.broadcast();
+  final StreamController<Duration?> _durationController =
+      StreamController<Duration?>.broadcast();
   bool _automaticCrossfadeInProgress = false;
   int? _automaticCrossfadeTriggeredIndex;
 
@@ -58,23 +82,62 @@ class AudioPlayerService {
   List<double> _manualEqBands = const [];
   List<double> _savedEqBands = const [];
   bool _audioSettingsLoaded = false;
-  int? _equalizerConfiguredSessionId;
+  final Map<AudioPlayer, int> _equalizerConfiguredSessions =
+      <AudioPlayer, int>{};
   final SettingsService _settings = SettingsService();
 
   AudioPlayerService() {
-    audio = Platform.isAndroid
-        ? AudioPlayer(
-            audioPipeline: AudioPipeline(
-              androidAudioEffects: [equalizer, loudnessEnhancer],
-            ),
-          )
-        : AudioPlayer();
-    _stateSub = audio.playerStateStream.listen((state) {
+    _deckA = _newDeck(_equalizerA, _loudnessA);
+    _deckB = _newDeck(_equalizerB, _loudnessB);
+    _activeDeck = _deckA;
+    _listenToActiveDeck();
+  }
+
+  AudioPlayer _newDeck(
+    AndroidEqualizer eq,
+    AndroidLoudnessEnhancer loudness,
+  ) => Platform.isAndroid
+      ? AudioPlayer(
+          audioPipeline: AudioPipeline(
+            androidAudioEffects: [eq, loudness],
+          ),
+        )
+      : AudioPlayer();
+
+  void _listenToActiveDeck() {
+    final deck = audio;
+    _stateSub = deck.playerStateStream.listen((state) {
+      if (!identical(audio, deck)) return;
+      if (!_playerStateController.isClosed) _playerStateController.add(state);
       if (state.processingState == ProcessingState.completed) {
         _handleCompletion();
       }
     });
-    _positionSub = audio.positionStream.listen(_checkAutomaticCrossfade);
+    _positionSub = deck.positionStream.listen((position) {
+      if (!identical(audio, deck)) return;
+      if (!_positionController.isClosed) _positionController.add(position);
+      _checkAutomaticCrossfade(position);
+    });
+    _durationSub = deck.durationStream.listen((duration) {
+      if (identical(audio, deck) && !_durationController.isClosed) {
+        _durationController.add(duration);
+      }
+    });
+    _playerStateController.add(deck.playerState);
+    _positionController.add(deck.position);
+    _durationController.add(deck.duration);
+  }
+
+  Future<void> _activateDeck(AudioPlayer deck) async {
+    if (identical(deck, audio)) return;
+    await _stateSub.cancel();
+    await _positionSub.cancel();
+    await _durationSub.cancel();
+    _activeDeck = deck;
+    _listenToActiveDeck();
+    // The new deck owns the UI, Bluetooth media session and completion now.
+    _trackController.add(currentTrack);
+    _publishQueue();
   }
 
   void _checkAutomaticCrossfade(Duration position) {
@@ -112,9 +175,9 @@ class AudioPlayerService {
     }));
   }
 
-  Stream<Duration> get positionStream => audio.positionStream;
-  Stream<Duration?> get durationStream => audio.durationStream;
-  Stream<PlayerState> get playerStateStream => audio.playerStateStream;
+  Stream<Duration> get positionStream => _positionController.stream;
+  Stream<Duration?> get durationStream => _durationController.stream;
+  Stream<PlayerState> get playerStateStream => _playerStateController.stream;
   Stream<Track?> get currentTrackStream => _trackController.stream;
   Stream<List<Track>> get queueStream => _queueController.stream;
   Stream<String> get errorStream => _errorController.stream;
@@ -369,7 +432,7 @@ class AudioPlayerService {
       if (_audioSettingsLoaded &&
           Platform.isAndroid &&
           sessionId != null &&
-          sessionId != _equalizerConfiguredSessionId) {
+          sessionId != _equalizerConfiguredSessions[audio]) {
         await _restoreEqualizerIfAvailable();
       }
       _trackController.add(t);
@@ -434,20 +497,12 @@ class AudioPlayerService {
     final outgoing = _outgoingFadePlayer;
     _outgoingFadePlayer = null;
     _outgoingGain = 0;
-    if (outgoing == null) return;
-    // Rapid skips may interrupt the secondary player while it is still
-    // loading a remote file. It is disposable, so cleanup must not block
-    // playback of the selected primary track.
+    if (outgoing == null || identical(outgoing, audio)) return;
+    // Decks are reused. Never dispose a deck that may become active later.
     try {
       await outgoing.stop();
     } catch (_) {
-      // The old transition is already cancelled.
-    } finally {
-      try {
-        await outgoing.dispose();
-      } catch (_) {
-        // A failed secondary player must not break the main player.
-      }
+      // Cancellation must not interrupt the current playback.
     }
   }
 
@@ -464,19 +519,6 @@ class AudioPlayerService {
         ? math.pow(10, _preamp / 20).toDouble()
         : 1.0;
     return (_playerVolume * attenuation).clamp(0, 1).toDouble();
-  }
-
-  void _traceCrossfadePosition(String stage, AudioPlayer shadow) {
-    if (!kDebugMode) return;
-    final mainMs = audio.position.inMilliseconds;
-    final shadowMs = shadow.position.inMilliseconds;
-    final driftMs = mainMs - shadowMs;
-    debugPrint(
-      '[Crossfade] $stage: main=${mainMs}ms shadow=${shadowMs}ms '
-      'drift=${driftMs}ms mainState=${audio.processingState.name} '
-      'shadowState=${shadow.processingState.name} '
-      'playing=${audio.playing}/${shadow.playing}',
-    );
   }
 
   // Keep the primary player responsible for playback state, Android
@@ -506,26 +548,40 @@ class AudioPlayerService {
       return;
     }
 
-    AudioPlayer? shadow;
+    final incoming = _inactiveDeck;
+    final outgoing = audio;
+    var committed = false;
     try {
-      // The original track must remain on the main player throughout its
-      // fade-out. Restarting it on a shadow player caused an audible jump
-      // because two decoders never resume at precisely the same sample.
-      shadow = AudioPlayer();
-      _outgoingFadePlayer = shadow;
-      await shadow.setVolume(0);
+      _outgoingFadePlayer = incoming;
+      _outgoingGain = 0;
+      await incoming.stop();
+      await incoming.setVolume(0);
+      await incoming.setSpeed(audio.speed);
       final incomingTrack = currentTrack;
       if (incomingTrack == null) return;
-      await shadow.setFilePath(incomingTrack.path);
+      await incoming.setFilePath(incomingTrack.path);
       if (revision != _fadeRevision) return;
-      unawaited(shadow.play().catchError((Object _) {}));
 
-      // Warm up the incoming decoder at zero gain. The currently playing
-      // song is never sought, restarted or switched to another decoder.
+      // Each Android deck has its own session and equalizer. Configure it
+      // before making the incoming song audible.
+      if (Platform.isAndroid && _audioSettingsLoaded) {
+        await _restoreEqualizerIfAvailable(target: incoming);
+        if (_preamp > 0) {
+          try {
+            final loudness = _loudnessFor(incoming);
+            await loudness.setTargetGain(_preamp);
+            await loudness.setEnabled(true);
+          } catch (_) {}
+        }
+      }
+      if (revision != _fadeRevision) return;
+
+      unawaited(incoming.play().catchError((Object error) {
+        debugPrint('[Crossfade] Incoming deck failed: $error');
+      }));
       await Future<void>.delayed(const Duration(milliseconds: 70));
       if (revision != _fadeRevision) return;
 
-      // Blend outgoing (main) into incoming (shadow) with equal-power gains.
       final clock = Stopwatch()..start();
       final durationMs = (_fadeSeconds * 1000).round();
       while (revision == _fadeRevision) {
@@ -537,68 +593,21 @@ class AudioPlayerService {
         await Future<void>.delayed(const Duration(milliseconds: 35));
       }
       if (revision != _fadeRevision) return;
-      _traceCrossfadePosition('blend finished', shadow);
 
-      // Bring the incoming title back onto the notification/position player.
-      // Both copies of the NEW song are running for this short hand-back;
-      // the OLD song was never replayed or repositioned.
-      await _load();
-      if (revision != _fadeRevision) return;
-      _traceCrossfadePosition('main source loaded', shadow);
-      // The incoming shadow keeps playing during _load(). Capturing its
-      // position before the file is loaded can rewind the incoming song by
-      // hundreds of milliseconds (or more) at this exact hand-back.
-      await audio.seek(shadow.position);
-      if (revision != _fadeRevision) return;
-      _traceCrossfadePosition('first seek', shadow);
-      _fadeGain = 0;
-      _outgoingGain = 1;
+      // CRITICAL: the incoming song must NEVER be reloaded or sought after
+      // being faded in. Simply make its already-running deck the active one.
+      _outgoingFadePlayer = null;
+      _outgoingGain = 0;
+      _fadeGain = 1;
+      await _activateDeck(incoming);
+      committed = true;
       await _applyEffectiveVolume();
-      _startPlayback();
-
-      // This timing correction is needed on Android as well as Windows:
-      // the main player may still be buffering while the shadow advances.
-      // Keep the shadow fully audible until the main player has actually
-      // started, then align to the live shadow just before hand-back.
-      try {
-        if (!(audio.playing &&
-            audio.processingState == ProcessingState.ready)) {
-          await audio.playerStateStream
-              .firstWhere((state) =>
-                  state.playing &&
-                  state.processingState == ProcessingState.ready)
-              .timeout(const Duration(seconds: 3));
-        }
-      } on TimeoutException {
-        // Don't fade into a decoder that hasn't produced audio yet.
-        if (revision == _fadeRevision) {
-          throw TimeoutException('Neuer Audiokanal nicht bereit.');
-        }
-        return;
+      if (kDebugMode) {
+        debugPrint('[Crossfade] deck swapped at ${audio.position.inMilliseconds}ms '
+            '(no reload / no seek)');
       }
-      if (revision != _fadeRevision) return;
-      _traceCrossfadePosition('main ready', shadow);
-      await audio.seek(shadow.position);
-      if (revision != _fadeRevision) return;
-      _traceCrossfadePosition('final seek', shadow);
-
-      final handback = Stopwatch()..start();
-      // Hand-back between two decoders of the same track is kept brief on
-      // Windows to avoid audible flanging from small sample offsets.
-      final handbackMs = Platform.isWindows ? 35 : 180;
-      while (revision == _fadeRevision) {
-        final t = (handback.elapsedMilliseconds / handbackMs).clamp(0.0, 1.0);
-        _fadeGain = math.sin(t * math.pi / 2);
-        _outgoingGain = math.cos(t * math.pi / 2);
-        await _applyEffectiveVolume();
-        if (t >= 1) break;
-        await Future<void>.delayed(
-          Duration(milliseconds: Platform.isWindows ? 8 : 15),
-        );
-      }
-      if (revision == _fadeRevision) {
-        _traceCrossfadePosition('handback finished', shadow);
-      }
+      // The retired deck can now be reused for the following transition.
+      await outgoing.stop();
     } catch (error) {
       if (revision == _fadeRevision) {
         _publishError(error, fallback: 'Überblendung fehlgeschlagen.');
@@ -607,10 +616,8 @@ class AudioPlayerService {
     } finally {
       if (revision == _fadeRevision) {
         _fadeGain = 1;
-        await _stopOutgoingFade();
+        if (!committed) await _stopOutgoingFade();
         await _applyEffectiveVolume();
-      } else if (shadow != null && !identical(shadow, _outgoingFadePlayer)) {
-        // A newer transition already disposed its predecessor.
       }
     }
   }
@@ -704,10 +711,15 @@ class AudioPlayerService {
     return 0;
   }
 
-  Future<void> _applyToneEq({EqualizerInfo? info}) async {
+  Future<void> _applyToneEq({
+    EqualizerInfo? info,
+    AudioPlayer? target,
+  }) async {
     if (!Platform.isAndroid) return;
+    final deck = target ?? audio;
+    final effect = _equalizerFor(deck);
     try {
-      final params = info ?? await EqualizerService(effect: equalizer).info;
+      final params = info ?? await EqualizerService(effect: effect).info;
       if (params == null || params.bands.isEmpty) return;
 
       if (_manualEqBands.length != params.bands.length) {
@@ -729,7 +741,7 @@ class AudioPlayerService {
         await params.bands[i].setGain(gain);
         if (gain.abs() > .001) anyEffect = true;
       }
-      await equalizer.setEnabled(anyEffect);
+      await effect.setEnabled(anyEffect);
     } catch (_) {
       // The native effect can disappear briefly when Android recreates
       // the audio session. It will be reapplied after the next track load.
@@ -864,9 +876,15 @@ class AudioPlayerService {
     return null;
   }
 
-  Future<void> _restoreEqualizerIfAvailable({EqualizerInfo? info}) async {
+  Future<void> _restoreEqualizerIfAvailable({
+    EqualizerInfo? info,
+    AudioPlayer? target,
+  }) async {
     if (!Platform.isAndroid) return;
-    final params = info ?? await equalizerInfo();
+    final deck = target ?? audio;
+    final params = info ??
+        await EqualizerService(effect: _equalizerFor(deck)).info
+            .timeout(const Duration(milliseconds: 800));
     if (params == null || params.bands.isEmpty) return;
 
     _manualEqBands = List.generate(
@@ -878,9 +896,9 @@ class AudioPlayerService {
             ).toDouble()
           : 0,
     );
-    await _applyToneEq(info: params);
-    final sessionId = audio.androidAudioSessionId;
-    if (sessionId != null) _equalizerConfiguredSessionId = sessionId;
+    await _applyToneEq(info: params, target: deck);
+    final sessionId = deck.androidAudioSessionId;
+    if (sessionId != null) _equalizerConfiguredSessions[deck] = sessionId;
   }
 
   Future<void> setSpeed(double v) => audio.setSpeed(v.clamp(.5, 2));
@@ -1061,9 +1079,14 @@ class AudioPlayerService {
     _completionInProgress = true;
     await _stateSub.cancel();
     await _positionSub.cancel();
+    await _durationSub.cancel();
+    await _playerStateController.close();
+    await _positionController.close();
+    await _durationController.close();
     await _trackController.close();
     await _queueController.close();
     await _errorController.close();
-    await audio.dispose();
+    await _deckA.dispose();
+    await _deckB.dispose();
   }
 }
