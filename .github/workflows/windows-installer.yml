@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - feature/artist-album-song-hierarchy-20261111
+      - feature/dual-deck-crossfade-20261128
     paths:
       - "lib/**"
       - "pubspec.yaml"
