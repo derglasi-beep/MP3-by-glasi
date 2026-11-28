@@ -58,6 +58,7 @@ class AudioPlayerService {
   List<double> _manualEqBands = const [];
   List<double> _savedEqBands = const [];
   bool _audioSettingsLoaded = false;
+  int? _equalizerConfiguredSessionId;
   final SettingsService _settings = SettingsService();
 
   AudioPlayerService() {
@@ -361,7 +362,14 @@ class AudioPlayerService {
       await _settings.setLastTrackId(t.id);
       await audio.setFilePath(t.path);
       _automaticCrossfadeTriggeredIndex = null;
-      if (_audioSettingsLoaded) {
+      // EQ settings belong to Android's audio session, not to each song.
+      // Reapplying all bands on every track load adds unnecessary native
+      // calls and can disturb an otherwise smooth transition.
+      final sessionId = audio.androidAudioSessionId;
+      if (_audioSettingsLoaded &&
+          Platform.isAndroid &&
+          sessionId != null &&
+          sessionId != _equalizerConfiguredSessionId) {
         await _restoreEqualizerIfAvailable();
       }
       _trackController.add(t);
@@ -844,6 +852,8 @@ class AudioPlayerService {
           : 0,
     );
     await _applyToneEq(info: params);
+    final sessionId = audio.androidAudioSessionId;
+    if (sessionId != null) _equalizerConfiguredSessionId = sessionId;
   }
 
   Future<void> setSpeed(double v) => audio.setSpeed(v.clamp(.5, 2));
