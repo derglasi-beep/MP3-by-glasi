@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/track.dart';
@@ -19,7 +20,12 @@ class GlasiAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     _positionSub = player.positionStream.listen((_) => _publishProgress());
     _durationSub = player.durationStream.listen((_) => _publishProgress());
     _trackSub = player.currentTrackStream.listen(_publishTrack);
-    _queueSub = player.queueStream.listen((_) => _publishQueue());
+    _queueSub = player.queueStream.listen((_) {
+      _publishQueue();
+      // Car stereos may cache available media-button actions. Queue changes
+      // must refresh the controls even if playback state stayed unchanged.
+      _publishState(player.audio.playerState);
+    });
 
     _publishState(player.audio.playerState);
     _publishTrack(player.currentTrack);
@@ -51,10 +57,22 @@ class GlasiAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   Future<void> seek(Duration position) => player.seek(position);
 
   @override
-  Future<void> skipToNext() => player.next();
+  Future<void> skipToNext() async {
+    debugPrint('[Bluetooth] skipToNext received '
+        'index=${player.currentIndex} queue=${player.queue.length} '
+        'spinning=${player.onTrackCompleted != null}');
+    await player.next();
+    _publishState(player.audio.playerState);
+  }
 
   @override
-  Future<void> skipToPrevious() => player.previous();
+  Future<void> skipToPrevious() async {
+    debugPrint('[Bluetooth] skipToPrevious received '
+        'index=${player.currentIndex} queue=${player.queue.length} '
+        'spinning=${player.onTrackCompleted != null}');
+    await player.previous();
+    _publishState(player.audio.playerState);
+  }
 
   @override
   Future<void> fastForward() => player.seek(
@@ -121,10 +139,12 @@ class GlasiAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       ProcessingState.completed => AudioProcessingState.completed,
     };
 
+    // Keep headset/car skip commands available after restoring the queue.
+    // The service decides how to handle boundaries and Spinning sessions.
     final controls = <MediaControl>[
-      if (player.canGoPrevious) MediaControl.skipToPrevious,
+      if (player.queue.isNotEmpty) MediaControl.skipToPrevious,
       state.playing ? MediaControl.pause : MediaControl.play,
-      if (player.queue.length > 1) MediaControl.skipToNext,
+      if (player.queue.isNotEmpty) MediaControl.skipToNext,
     ];
 
     playbackState.add(
