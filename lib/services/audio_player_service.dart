@@ -466,6 +466,19 @@ class AudioPlayerService {
     return (_playerVolume * attenuation).clamp(0, 1).toDouble();
   }
 
+  void _traceCrossfadePosition(String stage, AudioPlayer shadow) {
+    if (!kDebugMode) return;
+    final mainMs = audio.position.inMilliseconds;
+    final shadowMs = shadow.position.inMilliseconds;
+    final driftMs = mainMs - shadowMs;
+    debugPrint(
+      '[Crossfade] $stage: main=${mainMs}ms shadow=${shadowMs}ms '
+      'drift=${driftMs}ms mainState=${audio.processingState.name} '
+      'shadowState=${shadow.processingState.name} '
+      'playing=${audio.playing}/${shadow.playing}',
+    );
+  }
+
   // Keep the primary player responsible for playback state, Android
   // notification and queue. A temporary second player carries the incoming
   // song during the overlap; the current song is never restarted mid-play.
@@ -524,17 +537,20 @@ class AudioPlayerService {
         await Future<void>.delayed(const Duration(milliseconds: 35));
       }
       if (revision != _fadeRevision) return;
+      _traceCrossfadePosition('blend finished', shadow);
 
       // Bring the incoming title back onto the notification/position player.
       // Both copies of the NEW song are running for this short hand-back;
       // the OLD song was never replayed or repositioned.
       await _load();
       if (revision != _fadeRevision) return;
+      _traceCrossfadePosition('main source loaded', shadow);
       // The incoming shadow keeps playing during _load(). Capturing its
       // position before the file is loaded can rewind the incoming song by
       // hundreds of milliseconds (or more) at this exact hand-back.
       await audio.seek(shadow.position);
       if (revision != _fadeRevision) return;
+      _traceCrossfadePosition('first seek', shadow);
       _fadeGain = 0;
       _outgoingGain = 1;
       await _applyEffectiveVolume();
@@ -561,8 +577,10 @@ class AudioPlayerService {
         return;
       }
       if (revision != _fadeRevision) return;
+      _traceCrossfadePosition('main ready', shadow);
       await audio.seek(shadow.position);
       if (revision != _fadeRevision) return;
+      _traceCrossfadePosition('final seek', shadow);
 
       final handback = Stopwatch()..start();
       // Hand-back between two decoders of the same track is kept brief on
@@ -577,6 +595,9 @@ class AudioPlayerService {
         await Future<void>.delayed(
           Duration(milliseconds: Platform.isWindows ? 8 : 15),
         );
+      }
+      if (revision == _fadeRevision) {
+        _traceCrossfadePosition('handback finished', shadow);
       }
     } catch (error) {
       if (revision == _fadeRevision) {
