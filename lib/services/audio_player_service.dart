@@ -528,35 +528,41 @@ class AudioPlayerService {
       // Bring the incoming title back onto the notification/position player.
       // Both copies of the NEW song are running for this short hand-back;
       // the OLD song was never replayed or repositioned.
-      final incomingPosition = shadow.position;
       await _load();
       if (revision != _fadeRevision) return;
-      await audio.seek(incomingPosition);
+      // The incoming shadow keeps playing during _load(). Capturing its
+      // position before the file is loaded can rewind the incoming song by
+      // hundreds of milliseconds (or more) at this exact hand-back.
+      await audio.seek(shadow.position);
       if (revision != _fadeRevision) return;
       _fadeGain = 0;
       _outgoingGain = 1;
       await _applyEffectiveVolume();
       _startPlayback();
 
-      // Windows can take noticeably longer to start the new native decoder.
-      // Seek-to-position before play alone does not keep the two instances
-      // aligned: the shadow has advanced while the primary was buffering.
-      // Wait until the primary is ready, then align it to the live shadow
-      // just before we make the primary audible.
-      if (Platform.isWindows) {
-        try {
+      // This timing correction is needed on Android as well as Windows:
+      // the main player may still be buffering while the shadow advances.
+      // Keep the shadow fully audible until the main player has actually
+      // started, then align to the live shadow just before hand-back.
+      try {
+        if (!(audio.playing &&
+            audio.processingState == ProcessingState.ready)) {
           await audio.playerStateStream
               .firstWhere((state) =>
                   state.playing &&
                   state.processingState == ProcessingState.ready)
-              .timeout(const Duration(seconds: 2));
-        } on TimeoutException {
-          // Do not block a transition indefinitely on an audio backend.
+              .timeout(const Duration(seconds: 3));
         }
-        if (revision != _fadeRevision) return;
-        await audio.seek(shadow.position);
-        if (revision != _fadeRevision) return;
+      } on TimeoutException {
+        // Don't fade into a decoder that hasn't produced audio yet.
+        if (revision == _fadeRevision) {
+          throw TimeoutException('Neuer Audiokanal nicht bereit.');
+        }
+        return;
       }
+      if (revision != _fadeRevision) return;
+      await audio.seek(shadow.position);
+      if (revision != _fadeRevision) return;
 
       final handback = Stopwatch()..start();
       // Hand-back between two decoders of the same track is kept brief on
