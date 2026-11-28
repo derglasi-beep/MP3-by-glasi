@@ -471,6 +471,23 @@ class AudioPlayerService {
   }
 
   Future<void> pause() async {
+    final incoming = _outgoingFadePlayer;
+    if (incoming != null) {
+      // The selected track already plays on the incoming deck. Preserve its
+      // exact position when Pause interrupts the blend; otherwise resuming
+      // would play the old deck under the new track's title.
+      ++_fadeRevision;
+      final outgoing = audio;
+      _outgoingFadePlayer = null;
+      _outgoingGain = 0;
+      _fadeGain = 1;
+      _activateDeck(incoming);
+      await incoming.pause();
+      await outgoing.pause();
+      await outgoing.stop();
+      await _applyEffectiveVolume();
+      return;
+    }
     await _resetFade();
     await audio.pause();
   }
