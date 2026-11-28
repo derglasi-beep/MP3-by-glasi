@@ -467,6 +467,14 @@ class AudioPlayerService {
     await _resetFade();
     await audio.pause();
   }
+
+  // AudioService and Bluetooth stop must cancel both decks. Stopping only
+  // the active deck could leave the incoming track audible mid-crossfade.
+  Future<void> stop() async {
+    await _resetFade();
+    await audio.stop();
+  }
+
   Future<void> seek(Duration p) {
     final duration = audio.duration;
     if (duration == null) return audio.seek(p);
