@@ -894,18 +894,19 @@ class AudioPlayerService {
         return;
       }
     }
-    if (params == null || params.bands.isEmpty) return;
+    final resolved = params;
+    if (resolved == null || resolved.bands.isEmpty) return;
 
     _manualEqBands = List.generate(
-      params.bands.length,
+      resolved.bands.length,
       (i) => i < _savedEqBands.length
           ? _savedEqBands[i].clamp(
-              params.minDecibels,
-              params.maxDecibels,
+              resolved.minDecibels,
+              resolved.maxDecibels,
             ).toDouble()
           : 0,
     );
-    await _applyToneEq(info: params, target: deck);
+    await _applyToneEq(info: resolved, target: deck);
     final sessionId = deck.androidAudioSessionId;
     if (sessionId != null) _equalizerConfiguredSessions[deck] = sessionId;
   }
