@@ -565,14 +565,17 @@ class AudioPlayerService {
       // Each Android deck has its own session and equalizer. Configure it
       // before making the incoming song audible.
       if (Platform.isAndroid && _audioSettingsLoaded) {
-        await _restoreEqualizerIfAvailable(target: incoming);
-        if (_preamp > 0) {
-          try {
-            final loudness = _loudnessFor(incoming);
-            await loudness.setTargetGain(_preamp);
-            await loudness.setEnabled(true);
-          } catch (_) {}
+        try {
+          await _restoreEqualizerIfAvailable(target: incoming);
+        } catch (error) {
+          // An unavailable effect must not interrupt playback.
+          debugPrint('[Crossfade] Secondary EQ unavailable: $error');
         }
+        try {
+          final loudness = _loudnessFor(incoming);
+          await loudness.setTargetGain(_preamp > 0 ? _preamp : 0);
+          await loudness.setEnabled(_preamp > 0);
+        } catch (_) {}
       }
       if (revision != _fadeRevision) return;
 
@@ -882,9 +885,15 @@ class AudioPlayerService {
   }) async {
     if (!Platform.isAndroid) return;
     final deck = target ?? audio;
-    final params = info ??
-        await EqualizerService(effect: _equalizerFor(deck)).info
+    EqualizerInfo? params = info;
+    if (params == null) {
+      try {
+        params = await EqualizerService(effect: _equalizerFor(deck)).info
             .timeout(const Duration(milliseconds: 800));
+      } catch (_) {
+        return;
+      }
+    }
     if (params == null || params.bands.isEmpty) return;
 
     _manualEqBands = List.generate(
@@ -901,7 +910,11 @@ class AudioPlayerService {
     if (sessionId != null) _equalizerConfiguredSessions[deck] = sessionId;
   }
 
-  Future<void> setSpeed(double v) => audio.setSpeed(v.clamp(.5, 2));
+  Future<void> setSpeed(double v) async {
+    final speed = v.clamp(.5, 2).toDouble();
+    await audio.setSpeed(speed);
+    await _inactiveDeck.setSpeed(speed);
+  }
 
   Future<void> restoreAudioSettings() async {
     final settings = SettingsService();
