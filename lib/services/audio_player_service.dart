@@ -589,11 +589,22 @@ class AudioPlayerService {
       final durationMs = (_fadeSeconds * 1000).round();
       while (revision == _fadeRevision) {
         final t = (clock.elapsedMilliseconds / durationMs).clamp(0.0, 1.0);
-        _fadeGain = math.cos(t * math.pi / 2);
-        _outgoingGain = math.sin(t * math.pi / 2);
+        // A smoothstep curve starts and ends gently rather than changing
+        // loudness abruptly at either edge of the overlap.
+        final shaped = t * t * (3 - 2 * t);
+        final equalPowerOut = math.cos(shaped * math.pi / 2);
+        final equalPowerIn = math.sin(shaped * math.pi / 2);
+        // Pure equal-power can sound a little louder in the middle with
+        // heavily mastered music. Blend toward linear gain to soften it
+        // without producing the large middle dip of pure linear fading.
+        const equalPowerMix = 0.75;
+        _fadeGain = equalPowerMix * equalPowerOut +
+            (1 - equalPowerMix) * (1 - shaped);
+        _outgoingGain = equalPowerMix * equalPowerIn +
+            (1 - equalPowerMix) * shaped;
         await _applyEffectiveVolume();
         if (t >= 1) break;
-        await Future<void>.delayed(const Duration(milliseconds: 35));
+        await Future<void>.delayed(const Duration(milliseconds: 25));
       }
       if (revision != _fadeRevision) return;
 
