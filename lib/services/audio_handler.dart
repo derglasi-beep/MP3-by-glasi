@@ -86,7 +86,7 @@ class GlasiAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   @override
   Future<void> stop() async {
-    await player.audio.stop();
+    await player.stop();
     playbackState.add(
       playbackState.value.copyWith(
         playing: false,
