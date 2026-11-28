@@ -128,13 +128,20 @@ class AudioPlayerService {
     _durationController.add(deck.duration);
   }
 
-  Future<void> _activateDeck(AudioPlayer deck) async {
+  void _activateDeck(AudioPlayer deck) {
     if (identical(deck, audio)) return;
-    await _stateSub.cancel();
-    await _positionSub.cancel();
-    await _durationSub.cancel();
+    // A deck handover must be atomic. Awaiting subscription cancellation
+    // before changing _activeDeck lets a rapid Skip/Pause enter and replace
+    // the track while the previous handover is still pending.
+    final oldStateSub = _stateSub;
+    final oldPositionSub = _positionSub;
+    final oldDurationSub = _durationSub;
     _activeDeck = deck;
     _listenToActiveDeck();
+    // Old callbacks already guard against an inactive deck.
+    unawaited(oldStateSub.cancel());
+    unawaited(oldPositionSub.cancel());
+    unawaited(oldDurationSub.cancel());
     // The new deck owns the UI, Bluetooth media session and completion now.
     _trackController.add(currentTrack);
     _publishQueue();
@@ -623,7 +630,7 @@ class AudioPlayerService {
       _outgoingFadePlayer = null;
       _outgoingGain = 0;
       _fadeGain = 1;
-      await _activateDeck(incoming);
+      _activateDeck(incoming);
       committed = true;
       await _applyEffectiveVolume();
       if (kDebugMode) {
