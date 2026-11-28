@@ -589,9 +589,11 @@ class AudioPlayerService {
       final durationMs = (_fadeSeconds * 1000).round();
       while (revision == _fadeRevision) {
         final t = (clock.elapsedMilliseconds / durationMs).clamp(0.0, 1.0);
-        // A smoothstep curve starts and ends gently rather than changing
-        // loudness abruptly at either edge of the overlap.
-        final shaped = t * t * (3 - 2 * t);
+        // Keep the blend progressing evenly through the full duration.
+        // Smoothstep accelerated both volume changes around the midpoint,
+        // making the old track disappear and the new track grow too quickly.
+        // Equal-power trigonometric gains already soften both endpoints.
+        final shaped = t;
         final equalPowerOut = math.cos(shaped * math.pi / 2);
         final equalPowerIn = math.sin(shaped * math.pi / 2);
         // Pure equal-power can sound a little louder in the middle with
