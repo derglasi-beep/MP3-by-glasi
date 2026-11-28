@@ -59,6 +59,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   final Map<String, int> _trackIndexById = <String, int>{};
   List<Track>? _visibleCache;
   String? _visibleCacheKey;
+  // Avoid regrouping the library on unrelated player/UI updates.
+  List<Track>? _albumGroupsSource;
+  List<List<Track>>? _albumGroupsCache;
+  List<Track>? _artistGroupsSource;
+  List<List<Track>>? _artistGroupsCache;
 
   String search = '';
   final TextEditingController _searchController = TextEditingController();
@@ -290,9 +295,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       );
   }
 
+  void _invalidateGroupCaches() {
+    _albumGroupsSource = null;
+    _albumGroupsCache = null;
+    _artistGroupsSource = null;
+    _artistGroupsCache = null;
+  }
+
   void _invalidateVisibleCache() {
     _visibleCache = null;
     _visibleCacheKey = null;
+    _invalidateGroupCaches();
   }
 
   int _trackIndex(String id) => _trackIndexById[id] ?? -1;
@@ -357,6 +370,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
       final cleared = track.copyWith(clearArtwork: true);
       tracks[index] = cleared;
+      _invalidateGroupCaches();
 
       if (_visibleCache != null) {
         final visibleIndex =
@@ -404,6 +418,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
       final updated = tracks[freshIndex].copyWith(artwork: artwork);
       tracks[freshIndex] = updated;
+      _invalidateGroupCaches();
       _touchArtworkInMemory(current.id);
 
       if (_visibleCache != null) {
@@ -1118,6 +1133,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
       final updated = tracks[freshIndex].copyWith(artwork: artwork);
       tracks[freshIndex] = updated;
+      _invalidateGroupCaches();
       _touchArtworkInMemory(track.id);
       if (_visibleCache != null) {
         final cachedIndex =
@@ -1178,6 +1194,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   // Group the filtered library by album, keeping unrelated folders apart.
   List<List<Track>> _albumGroups(List<Track> filtered) {
+    if (identical(filtered, _albumGroupsSource) && _albumGroupsCache != null) {
+      return _albumGroupsCache!;
+    }
     final groups = <String, List<Track>>{};
     for (final track in filtered) {
       final album = track.album.trim().toLowerCase();
@@ -1196,6 +1215,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       final other = _text(a.first.artist).compareTo(_text(b.first.artist));
       return sortAscending ? other : -other;
     });
+    _albumGroupsSource = filtered;
+    _albumGroupsCache = result;
     return result;
   }
 
@@ -1203,6 +1224,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   // Keep grouping on the filtered list so library search and BPM filters
   // apply consistently to the artist -> album -> track hierarchy.
   List<List<Track>> _artistGroups(List<Track> filtered) {
+    if (identical(filtered, _artistGroupsSource) && _artistGroupsCache != null) {
+      return _artistGroupsCache!;
+    }
     final groups = <String, List<Track>>{};
     for (final track in filtered) {
       final name = track.artist.trim().isEmpty
@@ -1221,6 +1245,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       final order = _text(aName).compareTo(_text(bName));
       return sortAscending ? order : -order;
     });
+    _artistGroupsSource = filtered;
+    _artistGroupsCache = result;
     return result;
   }
 
