@@ -192,23 +192,37 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   void _onSearchChanged(String value) {
     _searchDebounce?.cancel();
-    _searchDebounce = Timer(const Duration(milliseconds: 220), () {
-      if (!mounted || search == value) return;
+    _searchDebounce = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      // Apply the current text even after replacing an earlier search.
+      final currentQuery = _searchController.text;
+      if (search == currentQuery) return;
       setState(() {
-        search = value;
+        search = currentQuery;
         _invalidateVisibleCache();
       });
+      _resetLibraryScrollAfterSearch();
+    });
+  }
+
+  void _resetLibraryScrollAfterSearch() {
+    // An old scroll offset can hide all results of the next search.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_libraryScrollController.hasClients) return;
+      _libraryScrollController.jumpTo(0);
     });
   }
 
   void _clearSearch() {
     _searchDebounce?.cancel();
     _searchController.clear();
-    if (search.isEmpty) return;
-    setState(() {
-      search = '';
-      _invalidateVisibleCache();
-    });
+    if (search.isNotEmpty) {
+      setState(() {
+        search = '';
+        _invalidateVisibleCache();
+      });
+    }
+    _resetLibraryScrollAfterSearch();
   }
 
   void _finishLibraryFastJump() {
@@ -455,10 +469,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this);
     var searchWasEmpty = true;
     _searchController.addListener(() {
+      if (!mounted) return;
       final isEmpty = _searchController.text.isEmpty;
-      if (!mounted || isEmpty == searchWasEmpty) return;
-      searchWasEmpty = isEmpty;
-      setState(() {});
+      if (isEmpty != searchWasEmpty) {
+        searchWasEmpty = isEmpty;
+        setState(() {});
+      }
+      // Applies to keyboard input, replacement, and subsequent searches.
+      _onSearchChanged(_searchController.text);
     });
     _playerErrorSub = widget.player.errorStream.listen(_showPlayerError);
     _playerTrackSub = widget.player.currentTrackStream.listen(_onCurrentTrackChanged);
@@ -2465,7 +2483,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
         child: TextField(
           controller: _searchController,
-          onChanged: _onSearchChanged,
           decoration: InputDecoration(
             prefixIcon: const Icon(Icons.search),
             hintText: 'Titel, Interpret oder Album',
@@ -2561,7 +2578,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       ),
       if (!compactLandscapeSearch) Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-        child: Row(children: [
+        child: Wrap(
+          spacing: 2,
+          runSpacing: 0,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
           const Icon(Icons.sort, size: 20),
           const SizedBox(width: 8),
           Text('Sortierung: ${_sortLabel()}'),
@@ -2569,7 +2590,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             const SizedBox(width: 12),
             Text('${analyzedCount}/${analysisTotal}'),
           ],
-          const Spacer(),
           IconButton(
             onPressed: _scrollLibraryToTop,
             tooltip: 'Zum Anfang',
