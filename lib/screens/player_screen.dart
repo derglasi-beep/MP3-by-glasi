@@ -3232,10 +3232,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             final value = p.inMilliseconds.clamp(0, max.toInt()).toDouble();
 
             return SafeArea(
-              minimum: const EdgeInsets.only(bottom: 12),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(18, 18, 18, 28),
-                child: Column(children: [
+              minimum: const EdgeInsets.only(bottom: 8),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+                      child: Column(children: [
                 GestureDetector(
                   onTap: t == null
                       ? null
@@ -3435,56 +3438,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton(
-                      tooltip: 'Vorheriger Titel',
-                      onPressed: widget.player.previous,
-                      icon: const Icon(Icons.skip_previous),
-                      iconSize: 38,
-                    ),
-                    IconButton(
-                      tooltip: '10 Sekunden zurück',
-                      onPressed: t == null
-                          ? null
-                          : () => widget.player.seekRelative(
-                                const Duration(seconds: -10),
-                              ),
-                      icon: const Icon(Icons.replay_10),
-                      iconSize: 30,
-                    ),
-                    IconButton(
-                      onPressed: t == null
-                          ? null
-                          : ((ps.data?.playing ?? false)
-                              ? widget.player.pause
-                              : widget.player.play),
-                      icon: Icon(
-                        (ps.data?.playing ?? false)
-                            ? Icons.pause_circle
-                            : Icons.play_circle,
-                      ),
-                      iconSize: 66,
-                    ),
-                    IconButton(
-                      tooltip: '10 Sekunden vor',
-                      onPressed: t == null
-                          ? null
-                          : () => widget.player.seekRelative(
-                                const Duration(seconds: 10),
-                              ),
-                      icon: const Icon(Icons.forward_10),
-                      iconSize: 30,
-                    ),
-                    IconButton(
-                      tooltip: 'Nächster Titel',
-                      onPressed: widget.player.next,
-                      icon: const Icon(Icons.skip_next),
-                      iconSize: 38,
-                    ),
-                  ],
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
                       onPressed: widget.player.toggleShuffle,
                       color: widget.player.shuffle
                           ? Theme.of(context).colorScheme.primary
@@ -3515,8 +3468,68 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   })),
                   const Icon(Icons.volume_up),
                 ])
-              ]),
-            ),
+                      ]),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            IconButton(
+                              tooltip: 'Vorheriger Titel',
+                              onPressed: widget.player.previous,
+                              icon: const Icon(Icons.skip_previous),
+                              iconSize: 38,
+                            ),
+                            IconButton(
+                              tooltip: '10 Sekunden zurück',
+                              onPressed: t == null
+                                  ? null
+                                  : () => widget.player.seekRelative(
+                                        const Duration(seconds: -10),
+                                      ),
+                              icon: const Icon(Icons.replay_10),
+                              iconSize: 30,
+                            ),
+                            IconButton(
+                              onPressed: t == null
+                                  ? null
+                                  : ((ps.data?.playing ?? false)
+                                      ? widget.player.pause
+                                      : widget.player.play),
+                              icon: Icon(
+                                (ps.data?.playing ?? false)
+                                    ? Icons.pause_circle
+                                    : Icons.play_circle,
+                              ),
+                              iconSize: 66,
+                            ),
+                            IconButton(
+                              tooltip: '10 Sekunden vor',
+                              onPressed: t == null
+                                  ? null
+                                  : () => widget.player.seekRelative(
+                                        const Duration(seconds: 10),
+                                      ),
+                              icon: const Icon(Icons.forward_10),
+                              iconSize: 30,
+                            ),
+                            IconButton(
+                              tooltip: 'Nächster Titel',
+                              onPressed: widget.player.next,
+                              icon: const Icon(Icons.skip_next),
+                              iconSize: 38,
+                            ),
+                          ],
+                        ),
+                    ),
+                  ),
+                ],
+              ),
             );
           },
         ),
