@@ -190,7 +190,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (mounted) setState(() {});
   }
 
-  void _onSearchChanged(String value) {
+  void _onSearchChanged() {
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 180), () {
       if (!mounted) return;
@@ -476,7 +476,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         setState(() {});
       }
       // Applies to keyboard input, replacement, and subsequent searches.
-      _onSearchChanged(_searchController.text);
+      _onSearchChanged();
     });
     _playerErrorSub = widget.player.errorStream.listen(_showPlayerError);
     _playerTrackSub = widget.player.currentTrackStream.listen(_onCurrentTrackChanged);
