@@ -1486,23 +1486,34 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         _suppressAutomaticBpm = true;
       }
 
+      // Reuse cached metadata for files already in the library. Remote
+      // folders are expensive to probe repeatedly; only new paths need a
+      // fresh audio metadata read.
+      final knownTracks = <String, Track>{
+        for (final track in tracks) track.path: track,
+      };
+      final progressClock = Stopwatch()..start();
+      var lastProgressUpdateMs = -200;
+      void reportScanProgress(int done, int total) {
+        if (!mounted) return;
+        final now = progressClock.elapsedMilliseconds;
+        if (total > 0 && done < total &&
+            now - lastProgressUpdateMs < 150) {
+          return;
+        }
+        lastProgressUpdateMs = now;
+        setState(() {
+          scanDone = done;
+          scanTotal = total;
+        });
+      }
+
       final found = await scanner.scanDirectory(
         p,
         loadArtwork: !Platform.isWindows,
-        onDiscoveryProgress: (count) {
-          if (!mounted) return;
-          setState(() {
-            scanDone = count;
-            scanTotal = 0;
-          });
-        },
-        onMetadataProgress: (done, total) {
-          if (!mounted) return;
-          setState(() {
-            scanDone = done;
-            scanTotal = total;
-          });
-        },
+        knownTracks: knownTracks,
+        onDiscoveryProgress: (count) => reportScanProgress(count, 0),
+        onMetadataProgress: reportScanProgress,
       );
 
       if (found.isEmpty) {
