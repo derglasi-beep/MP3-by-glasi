@@ -3320,10 +3320,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     Text('${(widget.player.crossfadeSeconds > 0 ? widget.player.crossfadeSeconds : 5).round()} s'),
                   ],
                 ),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
                   BpmBadge(bpm: t?.bpm, loading: analyzing && t != null && t.bpm == null),
                   if (t != null) ...[
-                    const SizedBox(width: 8),
                     Tooltip(
                       message: _spinningTrackIds.contains(t.id)
                           ? 'Aus Spinning entfernen'
@@ -3369,14 +3373,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       ),
                     ),
                   ],
-                  const SizedBox(width: 8),
                   FilledButton.tonalIcon(
                     onPressed: t == null ? null : () => _analyzeTrack(t),
                     icon: const Icon(Icons.speed),
                     label: const Text('BPM'),
                   ),
                   if (t != null) ...[
-                    const SizedBox(width: 8),
                     FilledButton.tonalIcon(
                       onPressed: () => Navigator.push(
                         context,
