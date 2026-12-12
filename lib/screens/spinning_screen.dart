@@ -557,6 +557,9 @@ class _SpinningScreenState extends State<SpinningScreen> {
       };
 
   void _setPlan(SpinningPlan? next) {
+    // Per-song heart-rate ceilings are temporary planning overrides,
+    // never settings carried into the next workout or a regenerated plan.
+    if (!identical(plan, next)) _songHeartRateLimits.clear();
     plan = next;
     widget.onPlanChanged(next);
   }
@@ -2052,7 +2055,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
                 decoration: InputDecoration(
                   labelText: 'Maximal % HFmax (optional)',
                   hintText: 'z. B. 75',
-                  helperText: 'Leer lassen für die Phasenvorgabe.',
+                  helperText: 'Nur diese Session; die Phase bleibt Obergrenze.',
                   errorText: validation,
                   border: const OutlineInputBorder(),
                 ),
@@ -2118,14 +2121,21 @@ class _SpinningScreenState extends State<SpinningScreen> {
     widget.onSessionChanged(session);
     unawaited(widget.player.play());
 
-    await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => SpinningLiveScreen(
-          session: session,
-          onSessionEnded: () => widget.onSessionChanged(null),
+    try {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => SpinningLiveScreen(
+            session: session,
+            onSessionEnded: () => widget.onSessionChanged(null),
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      // A manual limit is valid for this workout only. In particular,
+      // never reuse a Peak override when planning another Aufbau phase.
+      _songHeartRateLimits.clear();
+      if (mounted) setState(() {});
+    }
   }
   @override Widget build(BuildContext context) {
     final p = plan;
