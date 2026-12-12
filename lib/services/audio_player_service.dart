@@ -53,6 +53,9 @@ class AudioPlayerService {
   // Optional session-specific selection at a natural song ending.
   // Return -1 to stop after the current song, null for normal navigation.
   int? Function(int currentIndex)? onTrackCompleted;
+  // A read-only preview lets Spinning approve an early fade without moving
+  // its queue, completing the workout or changing any phase timers.
+  int? Function(int currentIndex)? onSessionCrossfadeTarget;
   double _playerVolume = .8;
   double _fadeSeconds = 0;
   bool _crossfadeEnabled = true;
@@ -148,9 +151,16 @@ class AudioPlayerService {
   }
 
   void _checkAutomaticCrossfade(Duration position) {
-    // Spinning owns its song transitions and must never be interrupted early.
+    // During Spinning, preview the immediate successor without invoking
+    // the session's completion callback before the crossfade actually starts.
+    final sessionTarget = onTrackCompleted == null
+        ? null
+        : onSessionCrossfadeTarget?.call(currentIndex);
     if (!crossfadeEnabled ||
-        onTrackCompleted != null ||
+        (onTrackCompleted != null &&
+            (sessionTarget == null ||
+                sessionTarget < 0 ||
+                sessionTarget >= queue.length)) ||
         _automaticCrossfadeInProgress ||
         _outgoingFadePlayer != null ||
         !audio.playing ||
@@ -298,7 +308,7 @@ class AudioPlayerService {
     final outgoingTrack = currentTrack;
     currentIndex = index;
     await _loadAndStart(
-      fading: audio.playing && onTrackCompleted == null,
+      fading: audio.playing,
       outgoingTrack: outgoingTrack,
     );
     _publishQueue();
@@ -1031,17 +1041,22 @@ class AudioPlayerService {
     // implicit jumps to a later phase, including from headset/lock-screen.
     final sessionNext = onTrackCompleted;
     if (sessionNext != null) {
+      final outgoingTrack = currentTrack;
       var target = sessionNext(currentIndex);
-      // Skip broken / unavailable files instead of stopping the workout.
-      // Every skipped entry reports an error from _load().
+      // Preserve the session's exact next-track order and only crossfade
+      // when playback is ongoing. A completed deck cannot overlap.
       while (target != null && target >= 0 && target < queue.length) {
         currentIndex = target;
         try {
-          await _load();
-          _startPlayback();
+          await _loadAndStart(
+            fading: !fromCompletion && audio.playing,
+            outgoingTrack: outgoingTrack,
+          );
           _publishQueue();
           return;
         } catch (_) {
+          // A missing file should not abort the workout; try the immediate
+          // successor as determined by the session controller.
           target = sessionNext(currentIndex);
         }
       }
@@ -1101,7 +1116,7 @@ class AudioPlayerService {
     }
 
     await _loadAndStart(
-      fading: audio.playing && onTrackCompleted == null,
+      fading: audio.playing,
       outgoingTrack: outgoingTrack,
     );
     _publishQueue();
