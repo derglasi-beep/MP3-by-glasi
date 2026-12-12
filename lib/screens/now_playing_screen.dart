@@ -163,7 +163,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                           ),
                         ],
                         const SizedBox(height: 6),
-                        Row(
+                        Wrap(
+                          alignment: WrapAlignment.start,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             FilledButton.tonalIcon(
                               onPressed: track == null
@@ -178,10 +182,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                               icon: const Icon(Icons.lyrics_outlined),
                               label: const Text('Lyrics'),
                             ),
-                            const SizedBox(width: 8),
                             BpmBadge(bpm: track?.bpm),
                             if (track != null) ...[
-                              const SizedBox(width: 8),
                               Tooltip(
                                 message: widget.spinningTrackIds.contains(track.id)
                                     ? 'Aus Spinning entfernen'
@@ -234,7 +236,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                 ),
                               ),
                             ],
-                            const SizedBox(width: 8),
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
@@ -361,8 +362,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         StreamBuilder<List<Track>>(
                           stream: player.queueStream,
                           initialData: player.queue,
-                          builder: (_, __) => Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                          builder: (_, __) => Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            runSpacing: 4,
                             children: [
                               IconButton(
                                 tooltip: 'Shuffle',
