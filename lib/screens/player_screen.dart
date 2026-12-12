@@ -110,6 +110,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   int _backgroundArtworkNew = 0;
   int _backgroundArtworkMissSkipped = 0;
   bool _suppressAutomaticBpm = false;
+  Future<void>? _libraryRestoreFuture;
 
   void _setSpinningSession(SpinningSessionController? session) {
     final previous = _spinningSession;
@@ -448,7 +449,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         unawaited(_loadArtworkInBackground());
       }
     });
-    _restoreLibrary();
+    _libraryRestoreFuture = _restoreLibrary();
   }
 
   @override
@@ -1320,6 +1321,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Future<void> addFolder() async {
     if (Platform.isAndroid) {
       if (scanningMusic) return;
+      // Do not sync against an empty in-memory list while startup restoration
+      // is still loading persisted BPMs and manual corrections.
+      await _libraryRestoreFuture;
+      if (!mounted || scanningMusic) return;
       setState(() {
         scanningMusic = true;
         scanDone = 0;
@@ -1677,15 +1682,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   Future<int> _replaceAndroidLibrary(List<Track> found) async {
-    final previous = {for (final track in tracks) track.id: track};
-    final liveIds = found.map((track) => track.id).toSet();
+    // Use the last persisted snapshot as a safety net if the in-memory
+    // library was empty or a previous restore did not complete.
+    final previous = <String, Track>{
+      for (final track in await library.loadTracks()) track.path: track,
+      for (final track in tracks) track.path: track,
+    };
+    final liveIds = found.map((track) => track.path).toSet();
     final removedCount =
         previous.keys.where((id) => !liveIds.contains(id)).length;
     final cache = await bpmCache.snapshot();
 
     final refreshed = <Track>[];
     for (final incoming in found) {
-      final existing = previous[incoming.id];
+      final existing = previous[incoming.path];
       final cached = cache[incoming.path];
 
       refreshed.add(
