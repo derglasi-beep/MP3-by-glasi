@@ -30,6 +30,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Install CI test builds alongside the existing player without
+            // replacing its app data or relying on a matching signing key.
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+        }
         release {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
