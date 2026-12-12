@@ -11,6 +11,7 @@ class LiveHeartRateCurve extends StatefulWidget {
   final SpinningSessionController session;
   final int baselinePercent;
   final int? manualPercent;
+  final int Function(Duration) plannedPercentAt;
   final ValueChanged<int?> onManualPercentChanged;
 
   const LiveHeartRateCurve({
@@ -18,6 +19,7 @@ class LiveHeartRateCurve extends StatefulWidget {
     required this.session,
     required this.baselinePercent,
     required this.manualPercent,
+    required this.plannedPercentAt,
     required this.onManualPercentChanged,
   });
 
@@ -76,7 +78,7 @@ class _LiveHeartRateCurveState extends State<LiveHeartRateCurve> {
                 style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(
-              'Live-Ausschnitt: letzte 2 Min. und nächste 90 Sek. · gestrichelt = Zielvorschau',
+              'Letzte 2 Min. · nächste 90 Sek. als Vorschau mit geplanten Phasen',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
@@ -89,6 +91,8 @@ class _LiveHeartRateCurveState extends State<LiveHeartRateCurve> {
                   elapsed: widget.session.elapsed.inMilliseconds / 1000.0,
                   total: widget.session.plan.duration.inMilliseconds / 1000.0,
                   target: target.toDouble(),
+                  plannedPercentAt: widget.plannedPercentAt,
+                  manualOverride: widget.manualPercent != null,
                   color: Theme.of(context).colorScheme.primary,
                   gridColor: Theme.of(context).colorScheme.outlineVariant,
                 ),
@@ -130,6 +134,8 @@ class _HeartRateCurvePainter extends CustomPainter {
   final double elapsed;
   final double total;
   final double target;
+  final int Function(Duration) plannedPercentAt;
+  final bool manualOverride;
   final Color color;
   final Color gridColor;
 
@@ -138,6 +144,8 @@ class _HeartRateCurvePainter extends CustomPainter {
     required this.elapsed,
     required this.total,
     required this.target,
+    required this.plannedPercentAt,
+    required this.manualOverride,
     required this.color,
     required this.gridColor,
   });
@@ -214,16 +222,24 @@ class _HeartRateCurvePainter extends CustomPainter {
     final future = Path();
     final cursor = point(elapsed, start);
     future.moveTo(cursor.dx, cursor.dy);
-    // Show the entire visible forecast, not merely the next 24 seconds.
-    // The target approaches its new level smoothly over ~8 seconds.
+    // Forecast the upcoming training phases instead of holding the current
+    // target flat. A manual override stays in effect across those phases.
     final secondsRemaining = endTime - elapsed;
     final steps = math.max(1, (secondsRemaining / 2).ceil());
+    var predicted = start;
+    var previousSeconds = elapsed;
     for (var i = 1; i <= steps; i++) {
       final seconds = math.min(endTime, elapsed + i * 2.0);
-      final percent =
-          target + (start - target) * math.exp(-(seconds - elapsed) / 8);
-      final next = point(seconds, percent);
+      final planned = manualOverride
+          ? target
+          : plannedPercentAt(Duration(milliseconds: (seconds * 1000).round()))
+              .clamp(40, 100)
+              .toDouble();
+      final dt = seconds - previousSeconds;
+      predicted += (planned - predicted) * (1 - math.exp(-dt / 8));
+      final next = point(seconds, predicted);
       future.lineTo(next.dx, next.dy);
+      previousSeconds = seconds;
     }
     final dashed = Paint()
       ..color = color.withValues(alpha: 0.55)
