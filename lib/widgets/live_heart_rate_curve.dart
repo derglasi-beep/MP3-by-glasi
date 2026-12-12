@@ -163,7 +163,7 @@ class _HeartRateCurvePainter extends CustomPainter {
       canvas.drawLine(Offset(left, y), Offset(size.width, y), grid);
       final label = TextPainter(
         text: TextSpan(
-          text: '\${p.round()},
+          text: p.round().toString(),
           style: TextStyle(color: gridColor, fontSize: 10),
         ),
         textDirection: TextDirection.ltr,
