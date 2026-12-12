@@ -9,6 +9,7 @@ import '../services/audio_player_service.dart';
 import '../services/heart_rate_sensor_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
+import '../widgets/spinning_crossfade_control.dart';
 
 class SpinningLiveScreen extends StatefulWidget {
   final SpinningSessionController session;
@@ -278,7 +279,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                   decoration: InputDecoration(
                     labelText: 'Maximal % HFmax (optional)',
                     hintText: 'z. B. 75',
-                    helperText: 'Leer lassen für die Phasenvorgabe.',
+                    helperText: 'Nur diese Session; die Phase bleibt Obergrenze.',
                     errorText: errorText,
                     border: const OutlineInputBorder(),
                   ),
@@ -459,7 +460,12 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     final custom = _customSegmentAt(phase.start);
     final range = _heartRateRange(phase.phase, custom?.segment);
     final track = widget.player.currentTrack;
-    final ceiling = widget.session.maxPercentForTrack(track) ?? range.max;
+    final override = widget.session.maxPercentForTrack(track);
+    // A song-specific override may lower, but never raise, the active
+    // phase's heart-rate limit (especially in Aufbau and Erholung).
+    final ceiling = override == null || override > range.max
+        ? range.max
+        : override;
     final key = '${track?.id ?? ''}|${phase.start.inMilliseconds}|${ceiling}';
     if (_pulseTargetKey != key) {
       _pulseTargetKey = key;
@@ -705,6 +711,8 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                SpinningCrossfadeControl(player: widget.player),
+                const SizedBox(height: 8),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
@@ -827,14 +835,16 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         _heartRateRange(currentPhase, custom?.segment);
                     final trackLimit =
                         widget.session.maxPercentForTrack(currentTrack);
-                    final targetPercent = trackLimit == null
-                        ? phaseTarget
-                        : (
-                            min: phaseTarget.min > trackLimit
-                                ? trackLimit
-                                : phaseTarget.min,
-                            max: trackLimit,
-                          );
+                    final effectiveLimit = trackLimit == null ||
+                            trackLimit > phaseTarget.max
+                        ? phaseTarget.max
+                        : trackLimit;
+                    final targetPercent = (
+                      min: phaseTarget.min > effectiveLimit
+                          ? effectiveLimit
+                          : phaseTarget.min,
+                      max: effectiveLimit,
+                    );
                     final connected =
                         sensorState.status == HeartRateSensorStatus.connected;
                     final connecting =

@@ -15,6 +15,7 @@ import '../services/timed_interval_schedule.dart';
 import '../services/spinning_transfer_service.dart';
 import 'spinning_history_screen.dart';
 import 'spinning_live_screen.dart';
+import '../widgets/spinning_crossfade_control.dart';
 
 class SpinningScreen extends StatefulWidget {
   final AudioPlayerService player;
@@ -556,6 +557,9 @@ class _SpinningScreenState extends State<SpinningScreen> {
       };
 
   void _setPlan(SpinningPlan? next) {
+    // Per-song heart-rate ceilings are temporary planning overrides,
+    // never settings carried into the next workout or a regenerated plan.
+    if (!identical(plan, next)) _songHeartRateLimits.clear();
     plan = next;
     widget.onPlanChanged(next);
   }
@@ -2051,7 +2055,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
                 decoration: InputDecoration(
                   labelText: 'Maximal % HFmax (optional)',
                   hintText: 'z. B. 75',
-                  helperText: 'Leer lassen für die Phasenvorgabe.',
+                  helperText: 'Nur diese Session; die Phase bleibt Obergrenze.',
                   errorText: validation,
                   border: const OutlineInputBorder(),
                 ),
@@ -2117,14 +2121,21 @@ class _SpinningScreenState extends State<SpinningScreen> {
     widget.onSessionChanged(session);
     unawaited(widget.player.play());
 
-    await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => SpinningLiveScreen(
-          session: session,
-          onSessionEnded: () => widget.onSessionChanged(null),
+    try {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => SpinningLiveScreen(
+            session: session,
+            onSessionEnded: () => widget.onSessionChanged(null),
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      // A manual limit is valid for this workout only. In particular,
+      // never reuse a Peak override when planning another Aufbau phase.
+      _songHeartRateLimits.clear();
+      if (mounted) setState(() {});
+    }
   }
   @override Widget build(BuildContext context) {
     final p = plan;
@@ -2138,6 +2149,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
           children: [
+      SpinningCrossfadeControl(player: widget.player),
       Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(children: [
         const Icon(Icons.directions_bike, size: 54),
         const SizedBox(height: 8),
