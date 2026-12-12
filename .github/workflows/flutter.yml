@@ -40,6 +40,8 @@ jobs:
       - run: flutter pub get
       # The checked-in Android project is used: do not regenerate it with flutter create.
       - run: flutter build apk --debug
+        env:
+          GLASI_SEPARATE_TEST_APP: 'true'
       - name: Upload installable Android test APK
         uses: actions/upload-artifact@v4
         with:
