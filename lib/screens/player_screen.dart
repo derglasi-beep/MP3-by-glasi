@@ -809,7 +809,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             }
 
             pendingLibraryChanges++;
-            if (pendingLibraryChanges >= 20) {
+            // Checkpoint both stores regularly to survive app termination.
+            if (pendingLibraryChanges >= 10) {
+              await bpmCache.flush();
               await library.saveTrackMetadata(List<Track>.from(tracks));
               pendingLibraryChanges = 0;
             }
@@ -1755,8 +1757,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final hydrated = <Track>[];
     for (final t in map.values) {
       final cached = cache[t.path];
+      // Keep persisted values and manual corrections; cache fills only gaps.
       hydrated.add(
-        cached == null || t.bpmManual
+        cached == null || t.bpmManual || (t.bpm != null && t.bpm! > 0)
             ? t
             : t.copyWith(
                 bpm: cached.bpm,
