@@ -31,6 +31,16 @@ class SpinningSessionController {
   final Map<String, SpinningPhase> phaseByTrackId = <String, SpinningPhase>{};
   final HeartRateSensorService heartRateSensor;
   final Map<String, int> maxHeartRatePercentByTrackId;
+  int? _manualHeartRateTargetPercent;
+
+  int? get manualHeartRateTargetPercent => _manualHeartRateTargetPercent;
+
+  void setManualHeartRateTargetPercent(int? percent) {
+    if (percent != null && (percent < 40 || percent > 100)) {
+      throw RangeError.range(percent, 40, 100, 'percent');
+    }
+    _manualHeartRateTargetPercent = percent;
+  }
 
   Duration _offset = Duration.zero;
   DateTime? _runningSince;
@@ -134,7 +144,8 @@ class SpinningSessionController {
             ? null
             : maxPercentForTrack(current);
         final phaseCeiling = _targetCeilingAt(elapsed);
-        final effectiveCeiling = ceiling ?? phaseCeiling;
+        final effectiveCeiling =
+            _manualHeartRateTargetPercent ?? ceiling ?? phaseCeiling;
         if (effectiveCeiling != null) {
           _targetMeasuredSeconds++;
           if (bpm / max * 100 > effectiveCeiling) {
