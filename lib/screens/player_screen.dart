@@ -2915,9 +2915,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   ),
                 const SizedBox(height: 6),
                 GlasiVisualizer(playing: ps.data?.playing ?? false, bpm: t?.bpm),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
                     BpmBadge(bpm: t?.bpm, loading: analyzing && t != null && t.bpm == null),
                   if (t != null) ...[
                     const SizedBox(width: 8),
@@ -2985,7 +2988,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       label: const Text('Lyrics'),
                     ),
                   ],
-                  ]),
+                  ],
                 ),
                 if (t != null && onlineBpmTrackId == t.id && onlineBpmResult != null) ...[
                   const SizedBox(height: 4),
