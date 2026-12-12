@@ -9,6 +9,7 @@ import '../services/audio_player_service.dart';
 import '../services/heart_rate_sensor_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
+import '../widgets/spinning_crossfade_control.dart';
 
 class SpinningLiveScreen extends StatefulWidget {
   final SpinningSessionController session;
@@ -705,6 +706,8 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                SpinningCrossfadeControl(player: widget.player),
+                const SizedBox(height: 8),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
