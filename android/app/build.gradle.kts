@@ -31,10 +31,12 @@ android {
 
     buildTypes {
         debug {
-            // Install CI test builds alongside the existing player without
-            // replacing its app data or relying on a matching signing key.
-            applicationIdSuffix = ".test"
-            versionNameSuffix = "-test"
+            // Local flutter run keeps the normal package ID and app data.
+            // Only CI-distributed test APKs use a separate package ID.
+            if (System.getenv("GLASI_SEPARATE_TEST_APP") == "true") {
+                applicationIdSuffix = ".test"
+                versionNameSuffix = "-test"
+            }
         }
         release {
             // TODO: Add your own signing config for the release build.
