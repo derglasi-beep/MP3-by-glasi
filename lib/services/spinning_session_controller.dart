@@ -86,6 +86,7 @@ class SpinningSessionController {
     player.shuffle = false;
     player.loopMode = LoopMode.off;
     player.onTrackCompleted = _onTrackCompleted;
+    player.onSessionCrossfadeTarget = _nextCrossfadeTarget;
     _trackSub = player.currentTrackStream.listen((_) {
       _syncWindowToCurrentTrack();
     });
@@ -360,6 +361,15 @@ class SpinningSessionController {
     );
   }
 
+  // Preview only: don't call _onTrackCompleted here, because reaching the
+  // end of a session can complete a workout and record its statistics.
+  // Leave the final song to finish naturally instead of ending early.
+  int? _nextCrossfadeTarget(int currentIndex) {
+    if (completed || ended) return null;
+    final nextIndex = currentIndex + 1;
+    return nextIndex < player.queue.length ? nextIndex : null;
+  }
+
   // A natural ending (and a manual Next command) always advances to the
   // immediate successor. No phase searching, skipping, shuffle or repeat.
   int? _onTrackCompleted(int previousIndex) {
@@ -374,7 +384,7 @@ class SpinningSessionController {
       unawaited(complete());
       return -1;
     }
-    _commitRunningTime(); // Preserve elapsed song overrun.
+    // Keep the real-time training clock running across an overlap.
     return previousIndex + 1;
   }
 
@@ -506,6 +516,7 @@ class SpinningSessionController {
   void _releasePlayerControl() {
     if (player.onTrackCompleted == _onTrackCompleted) {
       player.onTrackCompleted = null;
+      player.onSessionCrossfadeTarget = null;
       player.shuffle = _previousShuffle;
       player.loopMode = _previousLoopMode;
     }
