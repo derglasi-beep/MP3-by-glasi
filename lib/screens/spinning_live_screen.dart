@@ -9,6 +9,7 @@ import '../services/audio_player_service.dart';
 import '../services/heart_rate_sensor_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
+import '../widgets/live_heart_rate_curve.dart';
 
 class SpinningLiveScreen extends StatefulWidget {
   final SpinningSessionController session;
@@ -32,6 +33,7 @@ class SpinningLiveScreen extends StatefulWidget {
 class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
   final SpinningPlaylistService planner = SpinningPlaylistService();
   Timer? _ticker;
+  int? _liveManualHeartRatePercent;
   bool _phaseSwitching = false;
   DateTime? _aboveTargetSince;
   String? _pulseTargetKey;
@@ -656,7 +658,9 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                     .clamp(0.0, 1.0);
             final currentTrack = widget.player.currentTrack;
             final songMax = widget.session.maxPercentForTrack(currentTrack);
-            final hfText = songMax == null
+            final hfText = _liveManualHeartRatePercent != null
+                ? 'Manuell: $_liveManualHeartRatePercent % HFmax'
+                : songMax == null
                 ? (custom == null
                     ? _standardHeartRate(currentPhase)
                     : _customHeartRate(custom.segment))
@@ -759,6 +763,18 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                LiveHeartRateCurve(
+                  session: widget.session,
+                  baselinePercent: songMax ??
+                      _heartRateRange(currentPhase, custom?.segment).max,
+                  manualPercent: _liveManualHeartRatePercent,
+                  onManualPercentChanged: (percent) {
+                    if (mounted) {
+                      setState(() => _liveManualHeartRatePercent = percent);
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
                 StreamBuilder<HeartRateSensorState>(
                   stream: widget.session.heartRateSensor.stateStream,
                   initialData: widget.session.heartRateSensor.state,
@@ -776,14 +792,17 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         _heartRateRange(currentPhase, custom?.segment);
                     final trackLimit =
                         widget.session.maxPercentForTrack(currentTrack);
-                    final targetPercent = trackLimit == null
-                        ? phaseTarget
-                        : (
-                            min: phaseTarget.min > trackLimit
-                                ? trackLimit
-                                : phaseTarget.min,
-                            max: trackLimit,
-                          );
+                    final manualPercent = _liveManualHeartRatePercent;
+                    final targetPercent = manualPercent != null
+                        ? (min: manualPercent, max: manualPercent)
+                        : trackLimit == null
+                            ? phaseTarget
+                            : (
+                                min: phaseTarget.min > trackLimit
+                                    ? trackLimit
+                                    : phaseTarget.min,
+                                max: trackLimit,
+                              );
                     final connected =
                         sensorState.status == HeartRateSensorStatus.connected;
                     final connecting =
