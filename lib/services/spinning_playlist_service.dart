@@ -352,6 +352,9 @@ class SpinningPlaylistService {
       while (firstInBlock ||
           (!intervalRecovery &&
               (intervalSongMode || selected.length < usable.length) &&
+              // Small libraries need one song for each distinct training
+              // block before any phase can consume a second song.
+              (intervalSongMode || usable.length > blocks.length) &&
               !(intervalSongMode && (block.phase == SpinningPhase.warmup ||
                   block.phase == SpinningPhase.build)) &&
               elapsed + const Duration(seconds: 60) < block.end)) {
