@@ -343,11 +343,12 @@ class LibraryService {
     await temp.writeAsString(raw, flush: true);
 
     try {
-      if (await file.exists()) {
-        await file.delete();
-      }
+      // On Android/Linux rename over an existing file is atomic. Never
+      // delete the last good library before the replacement is ready.
       await temp.rename(file.path);
     } catch (_) {
+      // Fallback for filesystems that cannot replace the destination.
+      // Keep the previous file intact until a new full write succeeds.
       await file.writeAsString(raw, flush: true);
       if (await temp.exists()) {
         try {
