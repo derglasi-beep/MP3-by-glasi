@@ -89,6 +89,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   late final StreamSubscription<PlayerState> _playerStateSub;
   Track? _pendingBpmAnalysis;
   Timer? _librarySaveTimer;
+  late final Future<void> _libraryRestoreFuture;
   Timer? _backgroundUiRefreshTimer;
   Timer? _artworkMissSaveTimer;
   bool _backgroundUiDirty = false;
@@ -490,7 +491,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         unawaited(_loadArtworkInBackground());
       }
     });
-    _restoreLibrary();
+    _libraryRestoreFuture = _restoreLibrary();
   }
 
   @override
@@ -1397,6 +1398,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Future<void> addFolder() async {
     if (Platform.isAndroid) {
       if (scanningMusic) return;
+      // Do not race a fresh MediaStore scan against persisted BPM restoration.
+      await _libraryRestoreFuture;
+      if (!mounted) return;
       setState(() {
         scanningMusic = true;
         scanDone = 0;
@@ -1765,15 +1769,19 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   Future<int> _replaceAndroidLibrary(List<Track> found) async {
-    final previous = {for (final track in tracks) track.id: track};
+    final saved = await library.loadTracks();
+    final previous = <String, Track>{
+      for (final track in saved) track.path: track,
+      for (final track in tracks) track.path: track,
+    };
     final liveIds = found.map((track) => track.id).toSet();
     final removedCount =
-        previous.keys.where((id) => !liveIds.contains(id)).length;
+        tracks.where((track) => !liveIds.contains(track.id)).length;
     final cache = await bpmCache.snapshot();
 
     final refreshed = <Track>[];
     for (final incoming in found) {
-      final existing = previous[incoming.id];
+      final existing = previous[incoming.path];
       final cached = cache[incoming.path];
 
       refreshed.add(
@@ -1846,7 +1854,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     for (final t in map.values) {
       final cached = cache[t.path];
       hydrated.add(
-        cached == null || t.bpmManual
+        cached == null || t.bpmManual || t.bpm != null
             ? t
             : t.copyWith(
                 bpm: cached.bpm,
@@ -2444,6 +2452,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     // Android landscape needs a compact search layout even AFTER the keyboard
     // is dismissed. Otherwise the fixed library controls and suggestions may
     // consume all available height and leave the title list with zero space.
+    final compactToolbar = MediaQuery.sizeOf(context).width < 560;
     final compactLandscapeSearch = Platform.isAndroid &&
         MediaQuery.orientationOf(context) == Orientation.landscape &&
         (search.trim().isNotEmpty ||
@@ -2460,35 +2469,59 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
     return Scaffold(
     appBar: AppBar(
-      title: Text(_showLibrary ? 'Bibliothek' : 'MP3 by Glasi'),
+      title: Text(
+        _showLibrary ? 'Bibliothek' : 'MP3 by Glasi',
+        overflow: TextOverflow.ellipsis,
+      ),
       actions: [
-      IconButton(
-        onPressed: () {
-          setState(() => _showLibrary = !_showLibrary);
-          widget.onLibraryVisibilityChanged?.call(_showLibrary);
-        },
-        icon: Icon(
-          _showLibrary ? Icons.play_circle_outline : Icons.library_music,
+        IconButton(
+          onPressed: () {
+            setState(() => _showLibrary = !_showLibrary);
+            widget.onLibraryVisibilityChanged?.call(_showLibrary);
+          },
+          icon: Icon(_showLibrary ? Icons.play_circle_outline : Icons.library_music),
+          tooltip: _showLibrary ? 'Aktueller Titel' : 'Bibliothek',
         ),
-        tooltip: _showLibrary ? 'Aktueller Titel' : 'Bibliothek',
-      ),
-      IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
-      IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
-      IconButton(
-        onPressed: _openSpinning,
-        icon: Icon(
-          Icons.directions_bike,
-          color: _spinningSession == null
-              ? null
-              : Theme.of(context).colorScheme.primary,
+        if (!compactToolbar) ...[
+          IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
+          IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
+        ],
+        IconButton(
+          onPressed: _openSpinning,
+          icon: Icon(
+            Icons.directions_bike,
+            color: _spinningSession == null
+                ? null
+                : Theme.of(context).colorScheme.primary,
+          ),
+          tooltip: _spinningSession == null
+              ? 'Spinning DJ'
+              : 'Laufende Session fortsetzen',
         ),
-        tooltip: _spinningSession == null
-            ? 'Spinning DJ'
-            : 'Laufende Session fortsetzen',
-      ),
-      IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
-      IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
-    ]),
+        if (!compactToolbar) ...[
+          IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
+          IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
+        ],
+      ],
+      // On phones show ALL actions, on tablets retain the established single row.
+      bottom: compactToolbar
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(48),
+              child: SizedBox(
+                height: 48,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
+                    IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
+                    IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
+                    IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
+                  ],
+                ),
+              ),
+            )
+          : null,
+    ),
     body: _showLibrary ? Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
