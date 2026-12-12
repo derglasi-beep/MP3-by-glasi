@@ -2185,44 +2185,40 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               : 'Laufende Session fortsetzen',
         ),
         PopupMenuButton<String>(
-          tooltip: 'Weitere Aktionen und Version',
+          tooltip: 'App-Version',
           onSelected: (action) async {
-            switch (action) {
-              case 'queue':
-                await _openQueue();
-              case 'playlists':
-                await _openPlaylists();
-              case 'files':
-                await addFiles();
-              case 'scan':
-                await addFolder();
-              case 'about':
-                if (!mounted) return;
-                final info = await PackageInfo.fromPlatform();
-                if (!mounted) return;
-                showAboutDialog(
-                  context: context,
-                  applicationName: 'MP3 by Glasi',
-                  applicationVersion: '${info.version} (Build ${info.buildNumber})',
-                  children: const [
-                    Text('Flutter-Musikplayer mit BPM-Analyse und Spinning-Training.'),
-                  ],
-                );
-            }
+            if (action != 'about') return;
+            final info = await PackageInfo.fromPlatform();
+            if (!mounted) return;
+            showAboutDialog(
+              context: context,
+              applicationName: 'MP3 by Glasi',
+              applicationVersion: '${info.version} (Build ${info.buildNumber})',
+              children: const [
+                Text('Flutter-Musikplayer mit BPM-Analyse und Spinning-Training.'),
+              ],
+            );
           },
-          itemBuilder: (context) => [
-            const PopupMenuItem(value: 'queue', child: Text('Warteschlange')),
-            const PopupMenuItem(value: 'playlists', child: Text('Playlists')),
-            const PopupMenuItem(value: 'files', child: Text('Dateien hinzufügen')),
-            PopupMenuItem(
-              value: 'scan',
-              child: Text(Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner hinzufügen'),
-            ),
-            const PopupMenuDivider(),
-            const PopupMenuItem(value: 'about', child: Text('Über MP3 by Glasi · Version')),
+          itemBuilder: (context) => const [
+            PopupMenuItem(value: 'about', child: Text('Über MP3 by Glasi · Version')),
           ],
         ),
       ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(48),
+        child: SizedBox(
+          height: 48,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
+              IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
+              IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
+              IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
+            ],
+          ),
+        ),
+      ),
     ),
     body: _showLibrary ? Column(children: [
       Padding(
@@ -2919,8 +2915,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   ),
                 const SizedBox(height: 6),
                 GlasiVisualizer(playing: ps.data?.playing ?? false, bpm: t?.bpm),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  BpmBadge(bpm: t?.bpm, loading: analyzing && t != null && t.bpm == null),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    BpmBadge(bpm: t?.bpm, loading: analyzing && t != null && t.bpm == null),
                   if (t != null) ...[
                     const SizedBox(width: 8),
                     Tooltip(
@@ -2987,7 +2985,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       label: const Text('Lyrics'),
                     ),
                   ],
-                ]),
+                  ]),
+                ),
                 if (t != null && onlineBpmTrackId == t.id && onlineBpmResult != null) ...[
                   const SizedBox(height: 4),
                   Text(
