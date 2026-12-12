@@ -349,12 +349,12 @@ class SpinningPlaylistService {
       // The overall song duration stays close to the plan; overshoot in one
       // block reduces the number of extra songs in later blocks. We still
       // reserve one song per block whenever enough eligible music exists.
-      while ((intervalSongMode || selected.length < usable.length) &&
-          (firstInBlock ||
-              (!intervalRecovery &&
-                  !(intervalSongMode && (block.phase == SpinningPhase.warmup ||
-                       block.phase == SpinningPhase.build)) &&
-                  elapsed + const Duration(seconds: 60) < block.end))) {
+      while (firstInBlock ||
+          (!intervalRecovery &&
+              (intervalSongMode || selected.length < usable.length) &&
+              !(intervalSongMode && (block.phase == SpinningPhase.warmup ||
+                  block.phase == SpinningPhase.build)) &&
+              elapsed + const Duration(seconds: 60) < block.end)) {
         final rawPosition = elapsed > block.start ? elapsed : block.start;
         final position =
             rawPosition < block.end ? rawPosition : block.start;
@@ -392,6 +392,24 @@ class SpinningPlaylistService {
               final allowed = phaseEligibility[track.id];
               return allowed == null || allowed.isEmpty;
             }).toList();
+          }
+          if (candidates.isEmpty && firstInBlock && !intervalRecovery) {
+            // Reserve at least one song for each phase. A short music library
+            // should not turn Warm-up -> Aufbau -> Peak into Warm-up -> Peak.
+            candidates = usable.where((track) {
+              if (intervalSongMode &&
+                  track.id == intervalRecoveryTrack?.id) return false;
+              final allowed = phaseEligibility[track.id];
+              return allowed != null && allowed.contains(block.phase);
+            }).toList();
+            if (candidates.isEmpty) {
+              candidates = usable.where((track) {
+                if (intervalSongMode &&
+                    track.id == intervalRecoveryTrack?.id) return false;
+                final allowed = phaseEligibility[track.id];
+                return allowed == null || allowed.isEmpty;
+              }).toList();
+            }
           }
           if (candidates.isEmpty && intervalSongMode && !intervalRecovery) {
             // Repeated recovery selections count toward selected.length, but
@@ -1149,8 +1167,8 @@ class SpinningPlaylistService {
           ],
         1 => const [
             _SpinningCurveBlock(SpinningPhase.warmup, .14, [.05, .22, .40, .58, .70]),
-            _SpinningCurveBlock(SpinningPhase.load, .11, [.36, .62, .50, .74]),
             _SpinningCurveBlock(SpinningPhase.build, .08, [.48, .30]),
+            _SpinningCurveBlock(SpinningPhase.load, .11, [.36, .62, .50, .74]),
             _SpinningCurveBlock(SpinningPhase.load, .10, [.44, .68, .84]),
             _SpinningCurveBlock(SpinningPhase.peak, .06, [.56, .82, .94]),
             _SpinningCurveBlock(SpinningPhase.build, .12, [.58, .42, .30]),
@@ -1191,8 +1209,8 @@ class SpinningPlaylistService {
           ],
         1 => const [
             _SpinningCurveBlock(SpinningPhase.warmup, .15, [.08, .34, .62]),
-            _SpinningCurveBlock(SpinningPhase.load, .09, [.38, .80]),
             _SpinningCurveBlock(SpinningPhase.build, .06, [.48, .24]),
+            _SpinningCurveBlock(SpinningPhase.load, .09, [.38, .80]),
             _SpinningCurveBlock(SpinningPhase.peak, .08, [.62, .94]),
             _SpinningCurveBlock(SpinningPhase.build, .06, [.50, .26]),
             _SpinningCurveBlock(SpinningPhase.load, .09, [.40, .86]),
@@ -1204,8 +1222,8 @@ class SpinningPlaylistService {
           ],
         _ => const [
             _SpinningCurveBlock(SpinningPhase.warmup, .13, [.10, .40, .68]),
-            _SpinningCurveBlock(SpinningPhase.peak, .07, [.60, .92]),
             _SpinningCurveBlock(SpinningPhase.build, .07, [.50, .24]),
+            _SpinningCurveBlock(SpinningPhase.peak, .07, [.60, .92]),
             _SpinningCurveBlock(SpinningPhase.load, .10, [.40, .84]),
             _SpinningCurveBlock(SpinningPhase.build, .06, [.48, .22]),
             _SpinningCurveBlock(SpinningPhase.peak, .09, [.64, 1.00]),
@@ -1231,8 +1249,8 @@ class SpinningPlaylistService {
         ],
       1 => const [
           _SpinningCurveBlock(SpinningPhase.warmup, .16, [.08, .28, .52, .70]),
-          _SpinningCurveBlock(SpinningPhase.load, .12, [.38, .68, .52]),
           _SpinningCurveBlock(SpinningPhase.build, .08, [.50, .28]),
+          _SpinningCurveBlock(SpinningPhase.load, .12, [.38, .68, .52]),
           _SpinningCurveBlock(SpinningPhase.load, .12, [.42, .76, .58]),
           _SpinningCurveBlock(SpinningPhase.peak, .10, [.58, .90, .70]),
           _SpinningCurveBlock(SpinningPhase.build, .08, [.54, .30]),
