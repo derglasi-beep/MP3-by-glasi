@@ -1,7 +1,7 @@
 name: mp3_by_glasi
 description: Cross-platform PowerAmp-inspired music player for Android, Windows and Linux.
 publish_to: "none"
-version: 0.4.0+4
+version: 0.5.40+45
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
@@ -25,6 +25,7 @@ dependencies:
   audio_service: ^0.18.19
   audio_session: ^0.2.4
   cupertino_icons: ^1.0.8
+  package_info_plus: ^8.3.1
   universal_ble: ^3.1.0
 
 dev_dependencies:

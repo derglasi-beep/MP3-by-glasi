@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../services/audio_player_service.dart';
 import '../services/settings_service.dart';
 import '../services/equalizer_service.dart';
@@ -134,7 +135,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('Audio & Einstellungen')),
+    appBar:AppBar(
+      title:const Text('Audio & Einstellungen'),
+      actions: [
+        IconButton(
+          tooltip: 'App-Version',
+          icon: const Icon(Icons.info_outline),
+          onPressed: () async {
+            final info = await PackageInfo.fromPlatform();
+            if (!mounted) return;
+            showAboutDialog(
+              context: context,
+              applicationName: 'MP3 by Glasi',
+              applicationVersion: '${info.version} (Build ${info.buildNumber})',
+            );
+          },
+        ),
+      ],
+    ),
     body:ListView(padding:const EdgeInsets.all(20),children:[
       Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
         Text(eqAvailable ? '${bands.length}-Band EQ' : 'Equalizer',style:Theme.of(context).textTheme.headlineSmall),
@@ -196,6 +214,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }),
       const SizedBox(height:8),
       const Text('Crossfade ist als Einstellung vorbereitet; die eigentliche Überblendung kommt mit dem nächsten Playback-Engine-Schritt.'),
+      const Divider(height: 32),
+      FutureBuilder<PackageInfo>(
+        future: PackageInfo.fromPlatform(),
+        builder: (context, snapshot) => Center(
+          child: Text(
+            snapshot.hasData
+                ? 'MP3 by Glasi · Version ${snapshot.data!.version} (Build ${snapshot.data!.buildNumber})'
+                : 'MP3 by Glasi',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
     ]),
   );
 }

@@ -9,6 +9,7 @@ import '../services/audio_player_service.dart';
 import '../services/heart_rate_sensor_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
+import '../widgets/live_heart_rate_curve.dart';
 
 class SpinningLiveScreen extends StatefulWidget {
   final SpinningSessionController session;
@@ -32,6 +33,7 @@ class SpinningLiveScreen extends StatefulWidget {
 class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
   final SpinningPlaylistService planner = SpinningPlaylistService();
   Timer? _ticker;
+  int? _liveManualHeartRatePercent;
   bool _phaseSwitching = false;
   DateTime? _aboveTargetSince;
   String? _pulseTargetKey;
@@ -40,6 +42,8 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
   @override
   void initState() {
     super.initState();
+    _liveManualHeartRatePercent =
+        widget.session.manualHeartRateTargetPercent;
 
     _trackSub = widget.player.currentTrackStream.listen((_) {
       _aboveTargetSince = null;
@@ -431,6 +435,27 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     );
   }
 
+  int _plannedHeartRatePercentAt(Duration time) {
+    // Timed intervals use their actual clock schedule. Song-based training
+    // uses planned phase windows as an estimate; song endings may shift.
+    if (widget.session.usesTimedIntervals) {
+      final phase = widget.session.timedSchedule.stepAt(time)?.phase;
+      if (phase != null) return _heartRateRange(phase, null).max;
+    }
+
+    final windows = SpinningSessionController.phaseWindowsFor(
+      widget.plan,
+      widget.customProfile,
+    );
+    for (final window in windows) {
+      if (time < window.end) {
+        final custom = _customSegmentAt(window.start);
+        return _heartRateRange(window.phase, custom?.segment).max;
+      }
+    }
+    return _heartRateRange(SpinningPhase.cooldown, null).max;
+  }
+
   void _updatePulseWarning() {
     final state = widget.session.heartRateSensor.state;
     final now = DateTime.now();
@@ -459,7 +484,8 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     final custom = _customSegmentAt(phase.start);
     final range = _heartRateRange(phase.phase, custom?.segment);
     final track = widget.player.currentTrack;
-    final ceiling = widget.session.maxPercentForTrack(track) ?? range.max;
+    final ceiling = widget.session.manualHeartRateTargetPercent ??
+        widget.session.maxPercentForTrack(track) ?? range.max;
     final key = '${track?.id ?? ''}|${phase.start.inMilliseconds}|${ceiling}';
     if (_pulseTargetKey != key) {
       _pulseTargetKey = key;
@@ -656,7 +682,9 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                     .clamp(0.0, 1.0);
             final currentTrack = widget.player.currentTrack;
             final songMax = widget.session.maxPercentForTrack(currentTrack);
-            final hfText = songMax == null
+            final hfText = _liveManualHeartRatePercent != null
+                ? 'Manuell: $_liveManualHeartRatePercent % HFmax'
+                : songMax == null
                 ? (custom == null
                     ? _standardHeartRate(currentPhase)
                     : _customHeartRate(custom.segment))
@@ -740,7 +768,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         Expanded(
                           child: _LiveValue(
                             icon: Icons.speed,
-                            label: 'Ziel',
+                            label: 'Trittziel',
                             value: targetBpm == null
                                 ? '—'
                                 : '$targetBpm BPM',
@@ -757,6 +785,21 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                       ],
                     ),
                   ),
+                ),
+                const SizedBox(height: 12),
+                LiveHeartRateCurve(
+                  session: widget.session,
+                  baselinePercent: songMax ??
+                      _heartRateRange(currentPhase, custom?.segment).max,
+                  manualPercent: _liveManualHeartRatePercent,
+                  plannedPercentAt: _plannedHeartRatePercentAt,
+                  onManualPercentChanged: (percent) {
+                    if (mounted) {
+                      widget.session.setManualHeartRateTargetPercent(percent);
+                      setState(() => _liveManualHeartRatePercent = percent);
+                      _updatePulseWarning();
+                    }
+                  },
                 ),
                 const SizedBox(height: 12),
                 StreamBuilder<HeartRateSensorState>(
@@ -776,14 +819,17 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         _heartRateRange(currentPhase, custom?.segment);
                     final trackLimit =
                         widget.session.maxPercentForTrack(currentTrack);
-                    final targetPercent = trackLimit == null
-                        ? phaseTarget
-                        : (
-                            min: phaseTarget.min > trackLimit
-                                ? trackLimit
-                                : phaseTarget.min,
-                            max: trackLimit,
-                          );
+                    final manualPercent = _liveManualHeartRatePercent;
+                    final targetPercent = manualPercent != null
+                        ? (min: manualPercent, max: manualPercent)
+                        : trackLimit == null
+                            ? phaseTarget
+                            : (
+                                min: phaseTarget.min > trackLimit
+                                    ? trackLimit
+                                    : phaseTarget.min,
+                                max: trackLimit,
+                              );
                     final connected =
                         sensorState.status == HeartRateSensorStatus.connected;
                     final connecting =

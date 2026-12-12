@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:just_audio/just_audio.dart';
 import '../models/track.dart';
 import '../services/audio_player_service.dart';
@@ -110,6 +111,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   int _backgroundArtworkNew = 0;
   int _backgroundArtworkMissSkipped = 0;
   bool _suppressAutomaticBpm = false;
+  Future<void>? _libraryRestoreFuture;
 
   void _setSpinningSession(SpinningSessionController? session) {
     final previous = _spinningSession;
@@ -448,7 +450,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         unawaited(_loadArtworkInBackground());
       }
     });
-    _restoreLibrary();
+    _libraryRestoreFuture = _restoreLibrary();
   }
 
   @override
@@ -809,7 +811,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             }
 
             pendingLibraryChanges++;
-            if (pendingLibraryChanges >= 20) {
+            // Checkpoint both stores regularly to survive app termination.
+            if (pendingLibraryChanges >= 10) {
+              await bpmCache.flush();
               await library.saveTrackMetadata(List<Track>.from(tracks));
               pendingLibraryChanges = 0;
             }
@@ -1318,6 +1322,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Future<void> addFolder() async {
     if (Platform.isAndroid) {
       if (scanningMusic) return;
+      // Do not sync against an empty in-memory list while startup restoration
+      // is still loading persisted BPMs and manual corrections.
+      await _libraryRestoreFuture;
+      if (!mounted || scanningMusic) return;
       setState(() {
         scanningMusic = true;
         scanDone = 0;
@@ -1675,15 +1683,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   Future<int> _replaceAndroidLibrary(List<Track> found) async {
-    final previous = {for (final track in tracks) track.id: track};
-    final liveIds = found.map((track) => track.id).toSet();
+    // Use the last persisted snapshot as a safety net if the in-memory
+    // library was empty or a previous restore did not complete.
+    final previous = <String, Track>{
+      for (final track in await library.loadTracks()) track.path: track,
+      for (final track in tracks) track.path: track,
+    };
+    final liveIds = found.map((track) => track.path).toSet();
     final removedCount =
         previous.keys.where((id) => !liveIds.contains(id)).length;
     final cache = await bpmCache.snapshot();
 
     final refreshed = <Track>[];
     for (final incoming in found) {
-      final existing = previous[incoming.id];
+      final existing = previous[incoming.path];
       final cached = cache[incoming.path];
 
       refreshed.add(
@@ -1755,8 +1768,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final hydrated = <Track>[];
     for (final t in map.values) {
       final cached = cache[t.path];
+      // Keep persisted values and manual corrections; cache fills only gaps.
       hydrated.add(
-        cached == null || t.bpmManual
+        cached == null || t.bpmManual || (t.bpm != null && t.bpm! > 0)
             ? t
             : t.copyWith(
                 bpm: cached.bpm,
@@ -2145,35 +2159,67 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
     return Scaffold(
     appBar: AppBar(
-      title: Text(_showLibrary ? 'Bibliothek' : 'MP3 by Glasi'),
+      title: Text(
+        _showLibrary ? 'Bibliothek' : 'MP3 by Glasi',
+        overflow: TextOverflow.ellipsis,
+      ),
       actions: [
-      IconButton(
-        onPressed: () {
-          setState(() => _showLibrary = !_showLibrary);
-          widget.onLibraryVisibilityChanged?.call(_showLibrary);
-        },
-        icon: Icon(
-          _showLibrary ? Icons.play_circle_outline : Icons.library_music,
+        IconButton(
+          onPressed: () {
+            setState(() => _showLibrary = !_showLibrary);
+            widget.onLibraryVisibilityChanged?.call(_showLibrary);
+          },
+          icon: Icon(_showLibrary ? Icons.play_circle_outline : Icons.library_music),
+          tooltip: _showLibrary ? 'Aktueller Titel' : 'Bibliothek',
         ),
-        tooltip: _showLibrary ? 'Aktueller Titel' : 'Bibliothek',
-      ),
-      IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
-      IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
-      IconButton(
-        onPressed: _openSpinning,
-        icon: Icon(
-          Icons.directions_bike,
-          color: _spinningSession == null
-              ? null
-              : Theme.of(context).colorScheme.primary,
+        IconButton(
+          onPressed: _openSpinning,
+          icon: Icon(
+            Icons.directions_bike,
+            color: _spinningSession == null
+                ? null
+                : Theme.of(context).colorScheme.primary,
+          ),
+          tooltip: _spinningSession == null
+              ? 'Spinning DJ'
+              : 'Laufende Session fortsetzen',
         ),
-        tooltip: _spinningSession == null
-            ? 'Spinning DJ'
-            : 'Laufende Session fortsetzen',
+        PopupMenuButton<String>(
+          tooltip: 'App-Version',
+          onSelected: (action) async {
+            if (action != 'about') return;
+            final info = await PackageInfo.fromPlatform();
+            if (!mounted) return;
+            showAboutDialog(
+              context: context,
+              applicationName: 'MP3 by Glasi',
+              applicationVersion: '${info.version} (Build ${info.buildNumber})',
+              children: const [
+                Text('Flutter-Musikplayer mit BPM-Analyse und Spinning-Training.'),
+              ],
+            );
+          },
+          itemBuilder: (context) => const [
+            PopupMenuItem(value: 'about', child: Text('Über MP3 by Glasi · Version')),
+          ],
+        ),
+      ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(48),
+        child: SizedBox(
+          height: 48,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
+              IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
+              IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
+              IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
+            ],
+          ),
+        ),
       ),
-      IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
-      IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
-    ]),
+    ),
     body: _showLibrary ? Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
@@ -2278,12 +2324,15 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         child: Row(children: [
           const Icon(Icons.sort, size: 20),
           const SizedBox(width: 8),
-          Text('Sortierung: ${_sortLabel()}'),
-          if (analyzing) ...[
-            const SizedBox(width: 12),
-            Text('${analyzedCount}/${analysisTotal}'),
-          ],
-          const Spacer(),
+          Expanded(
+            child: Text(
+              analyzing
+                  ? '${_sortLabel()} · ${analyzedCount}/${analysisTotal}'
+                  : 'Sortierung: ${_sortLabel()}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           IconButton(
             onPressed: _scrollLibraryToTop,
             tooltip: 'Zum Anfang',
@@ -2866,8 +2915,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   ),
                 const SizedBox(height: 6),
                 GlasiVisualizer(playing: ps.data?.playing ?? false, bpm: t?.bpm),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  BpmBadge(bpm: t?.bpm, loading: analyzing && t != null && t.bpm == null),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    BpmBadge(bpm: t?.bpm, loading: analyzing && t != null && t.bpm == null),
                   if (t != null) ...[
                     const SizedBox(width: 8),
                     Tooltip(
@@ -2934,7 +2988,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       label: const Text('Lyrics'),
                     ),
                   ],
-                ]),
+                  ],
+                ),
                 if (t != null && onlineBpmTrackId == t.id && onlineBpmResult != null) ...[
                   const SizedBox(height: 4),
                   Text(
