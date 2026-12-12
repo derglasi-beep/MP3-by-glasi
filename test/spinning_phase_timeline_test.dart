@@ -129,6 +129,55 @@ void main() {
     );
   });
 
+  test('all standard Spinning curves build effort before the first peak', () {
+    for (final profile in SpinningTrainingProfile.values) {
+      final planner = SpinningPlaylistService();
+      for (var attempt = 0; attempt < 30; attempt++) {
+        final points = planner.buildCurve(
+          const Duration(minutes: 45),
+          profile: profile,
+          phases: SpinningPlaylistService.phasesForProfile(profile),
+        );
+        final phases = <SpinningPhase>[
+          for (final point in points)
+            if (point == points.first ||
+                point.phase != points[points.indexOf(point) - 1].phase)
+              point.phase,
+        ];
+        expect(phases.first, SpinningPhase.warmup);
+        expect(phases[1], SpinningPhase.build);
+        final peak = phases.indexOf(SpinningPhase.peak);
+        if (peak >= 0) {
+          expect(phases.sublist(1, peak), contains(SpinningPhase.load));
+        }
+      }
+    }
+  });
+
+  test('small auto-playlist retains Aufbau after Warm-up', () {
+    final library = [
+      for (var i = 0; i < 3; i++)
+        Track(
+          id: 'small-$i',
+          path: '/fake/small-$i.mp3',
+          title: 'Song $i',
+          bpm: 105 + i * 20,
+          duration: const Duration(minutes: 4),
+        ),
+    ];
+    for (final profile in SpinningTrainingProfile.values) {
+      final plan = SpinningPlaylistService().build(
+        library: library,
+        duration: const Duration(minutes: 45),
+        profile: profile,
+        phases: SpinningPlaylistService.phasesForProfile(profile),
+      );
+      final phases = plan.selections.map((item) => item.phase).toList();
+      expect(phases.first, SpinningPhase.warmup);
+      expect(phases[1], SpinningPhase.build);
+    }
+  });
+
   test('interval mode alternates effort and recovery without losing blocks', () {
     final library = [
       for (var index = 0; index < 45; index++)
