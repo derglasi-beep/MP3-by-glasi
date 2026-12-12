@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:just_audio/just_audio.dart';
 import '../models/track.dart';
 import '../services/audio_player_service.dart';
@@ -2158,35 +2159,71 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
     return Scaffold(
     appBar: AppBar(
-      title: Text(_showLibrary ? 'Bibliothek' : 'MP3 by Glasi'),
+      title: Text(
+        _showLibrary ? 'Bibliothek' : 'MP3 by Glasi',
+        overflow: TextOverflow.ellipsis,
+      ),
       actions: [
-      IconButton(
-        onPressed: () {
-          setState(() => _showLibrary = !_showLibrary);
-          widget.onLibraryVisibilityChanged?.call(_showLibrary);
-        },
-        icon: Icon(
-          _showLibrary ? Icons.play_circle_outline : Icons.library_music,
+        IconButton(
+          onPressed: () {
+            setState(() => _showLibrary = !_showLibrary);
+            widget.onLibraryVisibilityChanged?.call(_showLibrary);
+          },
+          icon: Icon(_showLibrary ? Icons.play_circle_outline : Icons.library_music),
+          tooltip: _showLibrary ? 'Aktueller Titel' : 'Bibliothek',
         ),
-        tooltip: _showLibrary ? 'Aktueller Titel' : 'Bibliothek',
-      ),
-      IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
-      IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
-      IconButton(
-        onPressed: _openSpinning,
-        icon: Icon(
-          Icons.directions_bike,
-          color: _spinningSession == null
-              ? null
-              : Theme.of(context).colorScheme.primary,
+        IconButton(
+          onPressed: _openSpinning,
+          icon: Icon(
+            Icons.directions_bike,
+            color: _spinningSession == null
+                ? null
+                : Theme.of(context).colorScheme.primary,
+          ),
+          tooltip: _spinningSession == null
+              ? 'Spinning DJ'
+              : 'Laufende Session fortsetzen',
         ),
-        tooltip: _spinningSession == null
-            ? 'Spinning DJ'
-            : 'Laufende Session fortsetzen',
-      ),
-      IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
-      IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
-    ]),
+        PopupMenuButton<String>(
+          tooltip: 'Weitere Aktionen und Version',
+          onSelected: (action) async {
+            switch (action) {
+              case 'queue':
+                await _openQueue();
+              case 'playlists':
+                await _openPlaylists();
+              case 'files':
+                await addFiles();
+              case 'scan':
+                await addFolder();
+              case 'about':
+                if (!mounted) return;
+                final info = await PackageInfo.fromPlatform();
+                if (!mounted) return;
+                showAboutDialog(
+                  context: context,
+                  applicationName: 'MP3 by Glasi',
+                  applicationVersion: '${info.version} (Build ${info.buildNumber})',
+                  children: const [
+                    Text('Flutter-Musikplayer mit BPM-Analyse und Spinning-Training.'),
+                  ],
+                );
+            }
+          },
+          itemBuilder: (context) => [
+            const PopupMenuItem(value: 'queue', child: Text('Warteschlange')),
+            const PopupMenuItem(value: 'playlists', child: Text('Playlists')),
+            const PopupMenuItem(value: 'files', child: Text('Dateien hinzufügen')),
+            PopupMenuItem(
+              value: 'scan',
+              child: Text(Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner hinzufügen'),
+            ),
+            const PopupMenuDivider(),
+            const PopupMenuItem(value: 'about', child: Text('Über MP3 by Glasi · Version')),
+          ],
+        ),
+      ],
+    ),
     body: _showLibrary ? Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
@@ -2291,12 +2328,15 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         child: Row(children: [
           const Icon(Icons.sort, size: 20),
           const SizedBox(width: 8),
-          Text('Sortierung: ${_sortLabel()}'),
-          if (analyzing) ...[
-            const SizedBox(width: 12),
-            Text('${analyzedCount}/${analysisTotal}'),
-          ],
-          const Spacer(),
+          Expanded(
+            child: Text(
+              analyzing
+                  ? '${_sortLabel()} · ${analyzedCount}/${analysisTotal}'
+                  : 'Sortierung: ${_sortLabel()}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           IconButton(
             onPressed: _scrollLibraryToTop,
             tooltip: 'Zum Anfang',
