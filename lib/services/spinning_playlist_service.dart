@@ -1125,9 +1125,9 @@ class SpinningPlaylistService {
         1 => const [
             _SpinningCurveBlock(SpinningPhase.warmup, .15, [.06, .32, .62]),
             _SpinningCurveBlock(SpinningPhase.build, .08, [.35, .65]),
-            _SpinningCurveBlock(SpinningPhase.peak, .06, [.60, .92]),
-            _SpinningCurveBlock(SpinningPhase.recovery, .06, [.50, .25]),
             _SpinningCurveBlock(SpinningPhase.load, .13, [.45, .80, .62]),
+            _SpinningCurveBlock(SpinningPhase.recovery, .06, [.50, .25]),
+            _SpinningCurveBlock(SpinningPhase.peak, .06, [.60, .92]),
             _SpinningCurveBlock(SpinningPhase.recovery, .06, [.49, .28]),
             _SpinningCurveBlock(SpinningPhase.peak, .06, [.62, .96]),
             _SpinningCurveBlock(SpinningPhase.recovery, .06, [.50, .26]),
@@ -1197,9 +1197,9 @@ class SpinningPlaylistService {
         0 => const [
             _SpinningCurveBlock(SpinningPhase.warmup, .14, [.10, .38, .66]),
             _SpinningCurveBlock(SpinningPhase.build, .08, [.28, .62]),
-            _SpinningCurveBlock(SpinningPhase.peak, .08, [.62, .96]),
-            _SpinningCurveBlock(SpinningPhase.build, .07, [.54, .26]),
             _SpinningCurveBlock(SpinningPhase.load, .10, [.38, .86]),
+            _SpinningCurveBlock(SpinningPhase.build, .07, [.54, .26]),
+            _SpinningCurveBlock(SpinningPhase.peak, .08, [.62, .96]),
             _SpinningCurveBlock(SpinningPhase.build, .06, [.52, .24]),
             _SpinningCurveBlock(SpinningPhase.peak, .09, [.64, 1.00]),
             _SpinningCurveBlock(SpinningPhase.build, .06, [.56, .28]),
