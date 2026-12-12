@@ -42,6 +42,8 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
   @override
   void initState() {
     super.initState();
+    _liveManualHeartRatePercent =
+        widget.session.manualHeartRateTargetPercent;
 
     _trackSub = widget.player.currentTrackStream.listen((_) {
       _aboveTargetSince = null;
