@@ -15,6 +15,7 @@ import '../services/timed_interval_schedule.dart';
 import '../services/spinning_transfer_service.dart';
 import 'spinning_history_screen.dart';
 import 'spinning_live_screen.dart';
+import '../widgets/spinning_crossfade_control.dart';
 
 class SpinningScreen extends StatefulWidget {
   final AudioPlayerService player;
@@ -2138,6 +2139,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
           children: [
+      SpinningCrossfadeControl(player: widget.player),
       Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(children: [
         const Icon(Icons.directions_bike, size: 54),
         const SizedBox(height: 8),
