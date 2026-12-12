@@ -76,7 +76,7 @@ class _LiveHeartRateCurveState extends State<LiveHeartRateCurve> {
                 style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(
-              'Bisheriger Zielverlauf bleibt erhalten. Änderungen wirken ab jetzt.',
+              'Live-Ausschnitt: letzte 2 Min. und nächste 90 Sek. · gestrichelt = Zielvorschau',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
@@ -150,9 +150,20 @@ class _HeartRateCurvePainter extends CustomPainter {
     const top = 8.0;
     final width = math.max(1.0, size.width - left - 6);
     final height = math.max(1.0, size.height - top - bottom);
-    final end = math.max(1.0, math.max(total, elapsed));
+    // A whole-session chart squeezed a 24-second change into just a few
+    // pixels on long workouts. Keep history, but zoom into the live window.
+    const pastSeconds = 120.0;
+    const futureSeconds = 90.0;
+    final startTime = math.max(0.0, elapsed - pastSeconds);
+    final endTime = math.max(
+      startTime + 1,
+      math.min(math.max(total, elapsed + futureSeconds),
+          math.max(elapsed + futureSeconds, pastSeconds + futureSeconds)),
+    );
+    final visibleSeconds = endTime - startTime;
     Offset point(double seconds, double value) => Offset(
-          left + seconds.clamp(0.0, end) / end * width,
+          left + (seconds.clamp(startTime, endTime) - startTime) /
+              visibleSeconds * width,
           top + (100 - value.clamp(40.0, 100.0)) / 60 * height,
         );
     final grid = Paint()
@@ -179,10 +190,18 @@ class _HeartRateCurvePainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
     if (history.isNotEmpty) {
       final path = Path();
-      final first = history.first;
-      path.moveTo(point(first.seconds, first.percent).dx,
-          point(first.seconds, first.percent).dy);
-      for (final sample in history.skip(1)) {
+      final visible = history.where((sample) =>
+          sample.seconds >= startTime && sample.seconds <= elapsed).toList();
+      final previous = history.lastWhere(
+        (sample) => sample.seconds < startTime,
+        orElse: () => history.first,
+      );
+      if (visible.isEmpty || visible.first.seconds > startTime) {
+        visible.insert(0, previous);
+      }
+      final first = point(visible.first.seconds, visible.first.percent);
+      path.moveTo(first.dx, first.dy);
+      for (final sample in visible.skip(1)) {
         final next = point(sample.seconds, sample.percent);
         path.lineTo(next.dx, next.dy);
       }
@@ -193,13 +212,17 @@ class _HeartRateCurvePainter extends CustomPainter {
         ? target
         : history.last.percent;
     final future = Path();
-    var next = point(elapsed, start);
-    future.moveTo(next.dx, next.dy);
-    for (var i = 1; i <= 24; i++) {
-      final seconds = elapsed + i.toDouble();
-      if (seconds > end) break;
-      final percent = target + (start - target) * math.exp(-i / 8);
-      next = point(seconds, percent);
+    final cursor = point(elapsed, start);
+    future.moveTo(cursor.dx, cursor.dy);
+    // Show the entire visible forecast, not merely the next 24 seconds.
+    // The target approaches its new level smoothly over ~8 seconds.
+    final secondsRemaining = endTime - elapsed;
+    final steps = math.max(1, (secondsRemaining / 2).ceil());
+    for (var i = 1; i <= steps; i++) {
+      final seconds = math.min(endTime, elapsed + i * 2.0);
+      final percent =
+          target + (start - target) * math.exp(-(seconds - elapsed) / 8);
+      final next = point(seconds, percent);
       future.lineTo(next.dx, next.dy);
     }
     final dashed = Paint()
