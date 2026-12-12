@@ -435,6 +435,27 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     );
   }
 
+  int _plannedHeartRatePercentAt(Duration time) {
+    // Timed intervals use their actual clock schedule. Song-based training
+    // uses planned phase windows as an estimate; song endings may shift.
+    if (widget.session.usesTimedIntervals) {
+      final phase = widget.session.timedSchedule.stepAt(time)?.phase;
+      if (phase != null) return _heartRateRange(phase, null).max;
+    }
+
+    final windows = SpinningSessionController.phaseWindowsFor(
+      widget.plan,
+      widget.customProfile,
+    );
+    for (final window in windows) {
+      if (time < window.end) {
+        final custom = _customSegmentAt(window.start);
+        return _heartRateRange(window.phase, custom?.segment).max;
+      }
+    }
+    return _heartRateRange(SpinningPhase.cooldown, null).max;
+  }
+
   void _updatePulseWarning() {
     final state = widget.session.heartRateSensor.state;
     final now = DateTime.now();
@@ -747,7 +768,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         Expanded(
                           child: _LiveValue(
                             icon: Icons.speed,
-                            label: 'Ziel',
+                            label: 'Trittziel',
                             value: targetBpm == null
                                 ? '—'
                                 : '$targetBpm BPM',
@@ -771,6 +792,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                   baselinePercent: songMax ??
                       _heartRateRange(currentPhase, custom?.segment).max,
                   manualPercent: _liveManualHeartRatePercent,
+                  plannedPercentAt: _plannedHeartRatePercentAt,
                   onManualPercentChanged: (percent) {
                     if (mounted) {
                       widget.session.setManualHeartRateTargetPercent(percent);
