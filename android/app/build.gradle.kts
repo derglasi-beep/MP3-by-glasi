@@ -17,6 +17,7 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.mp3_by_glasi"
+        manifestPlaceholders["appLabel"] = "MP3 by Glasi"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -36,6 +37,7 @@ android {
             if (System.getenv("GLASI_SEPARATE_TEST_APP") == "true") {
                 applicationIdSuffix = ".test"
                 versionNameSuffix = "-test"
+                manifestPlaceholders["appLabel"] = "MP3 by Glasi TEST"
             }
         }
         release {
