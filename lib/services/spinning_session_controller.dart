@@ -135,7 +135,13 @@ class SpinningSessionController {
             ? null
             : maxPercentForTrack(current);
         final phaseCeiling = _targetCeilingAt(elapsed);
-        final effectiveCeiling = ceiling ?? phaseCeiling;
+        // A temporary song override must not turn a moderate phase into
+        // a Peak during the workout or in its recorded statistics.
+        final effectiveCeiling = ceiling == null
+            ? phaseCeiling
+            : phaseCeiling == null
+                ? ceiling
+                : (ceiling < phaseCeiling ? ceiling : phaseCeiling);
         if (effectiveCeiling != null) {
           _targetMeasuredSeconds++;
           if (bpm / max * 100 > effectiveCeiling) {
