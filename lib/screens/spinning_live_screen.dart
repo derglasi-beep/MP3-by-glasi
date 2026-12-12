@@ -461,7 +461,8 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     final custom = _customSegmentAt(phase.start);
     final range = _heartRateRange(phase.phase, custom?.segment);
     final track = widget.player.currentTrack;
-    final ceiling = widget.session.maxPercentForTrack(track) ?? range.max;
+    final ceiling = widget.session.manualHeartRateTargetPercent ??
+        widget.session.maxPercentForTrack(track) ?? range.max;
     final key = '${track?.id ?? ''}|${phase.start.inMilliseconds}|${ceiling}';
     if (_pulseTargetKey != key) {
       _pulseTargetKey = key;
@@ -770,7 +771,9 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                   manualPercent: _liveManualHeartRatePercent,
                   onManualPercentChanged: (percent) {
                     if (mounted) {
+                      widget.session.setManualHeartRateTargetPercent(percent);
                       setState(() => _liveManualHeartRatePercent = percent);
+                      _updatePulseWarning();
                     }
                   },
                 ),
