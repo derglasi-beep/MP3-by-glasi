@@ -299,7 +299,7 @@ void main() {
     expect(csv, contains('3661;01:01:01;142;71'));
     expect(csv, isNot(contains('5500;')));
     expect(csv.indexOf('5;00:00:05'), lessThan(csv.indexOf('3661;01:01:01')));
-    expect(csv, contains('\\r\\n'));
+    expect(csv, contains('\r\n'));
   });
 
   test('CSV does not invent pulse or HFmax percentage for legacy sessions', () {
