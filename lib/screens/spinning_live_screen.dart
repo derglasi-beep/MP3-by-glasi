@@ -618,17 +618,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     );
   }
 
-  SpinningCurvePoint? _pointAt(Duration elapsed) {
-    if (widget.plan.curve.isEmpty) return null;
-
-    var current = widget.plan.curve.first;
-    for (final point in widget.plan.curve) {
-      if (point.position > elapsed) break;
-      current = point;
-    }
-    return current;
-  }
-
   ({CustomBpmSegment segment, Duration remaining})? _customSegmentAt(
     Duration elapsed,
   ) {
