@@ -837,45 +837,87 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                 const SizedBox(height: 12),
                 Card(
                   child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: Column(
-                      children: [
-                        Row(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final compact = constraints.maxWidth < 400;
+                        final values = Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Expanded(
-                              child: _LiveValue(
-                                icon: Icons.speed,
-                                label: 'Trittfrequenz',
-                                value: songRhythmRpm == null
-                                    ? '—'
-                                    : '$songRhythmRpm U/min',
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.speed, size: 18),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Trittfrequenz',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                children: [
-                                  _LiveValue(
-                                    icon: Icons.favorite_outline,
-                                    label: 'HF-Ziel',
-                                    value: hfText,
-                                  ),
-                                  TextButton.icon(
-                                    onPressed: _editSessionHeartRateTarget,
-                                    icon: const Icon(Icons.tune, size: 16),
-                                    label: const Text('Anpassen'),
-                                  ),
-                                ],
+                            Text(
+                              songRhythmRpm == null
+                                  ? '—'
+                                  : '$songRhythmRpm U/min',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.favorite_outline, size: 18),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'HF-Ziel',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                            Text(
+                              hfText,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            TextButton.icon(
+                              onPressed: _editSessionHeartRateTarget,
+                              icon: const Icon(Icons.tune, size: 16),
+                              label: const Text('Anpassen'),
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                visualDensity: VisualDensity.compact,
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 8),
-                        _SessionHeartRateMiniChart(
+                        );
+                        final chart = _SessionHeartRateMiniChart(
                           session: widget.session,
                           elapsed: elapsed,
-                        ),
-                      ],
+                        );
+                        if (compact) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              values,
+                              const SizedBox(height: 6),
+                              chart,
+                            ],
+                          );
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            SizedBox(
+                              width: constraints.maxWidth * .38,
+                              child: values,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(child: chart),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -1630,7 +1672,7 @@ class _SessionHeartRateMiniChart extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              height: 80,
+              height: 58,
               width: double.infinity,
               child: CustomPaint(
                 painter: _SessionHeartRateMiniPainter(
@@ -1646,26 +1688,24 @@ class _SessionHeartRateMiniChart extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             Row(
               children: [
-                Icon(Icons.circle, size: 9, color: colors.onSurface),
+                Icon(Icons.circle, size: 8, color: colors.onSurface),
                 const SizedBox(width: 4),
                 Text('Jetzt', style: Theme.of(context).textTheme.labelSmall),
-                const SizedBox(width: 12),
                 if (livePercent != null) ...[
-                  Icon(Icons.circle, size: 9, color: colors.error),
+                  const SizedBox(width: 8),
+                  Icon(Icons.circle, size: 8, color: colors.error),
                   const SizedBox(width: 4),
-                  Text(
-                    'Puls: ${livePercent.round()} % HFmax',
-                    style: Theme.of(context).textTheme.labelSmall,
+                  Flexible(
+                    child: Text(
+                      '${livePercent.round()} % HFmax',
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
                   ),
-                ] else
-                  Text(
-                    'Geplante HF · Live-Punkt mit Sensor und HFmax',
-                    style: Theme.of(context).textTheme.labelSmall,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                ],
               ],
             ),
           ],
