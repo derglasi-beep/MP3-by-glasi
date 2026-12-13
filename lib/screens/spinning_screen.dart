@@ -330,15 +330,15 @@ class _HeartRatePlanningPainter extends CustomPainter {
     const left = 38.0;
     const top = 8.0;
     const bottom = 8.0;
-    final plotWidth = (size.width - left - 4).clamp(1.0, double.infinity);
-    final plotHeight = (size.height - top - bottom).clamp(1.0, double.infinity);
+    final plotWidth = (size.width - left - 4).clamp(1.0, double.infinity).toDouble();
+    final plotHeight = (size.height - top - bottom).clamp(1.0, double.infinity).toDouble();
     final plotBottom = top + plotHeight;
     final milliseconds = duration.inMilliseconds.toDouble();
 
     double x(Duration t) => left +
-        (t.inMilliseconds / milliseconds).clamp(0.0, 1.0) * plotWidth;
+        (t.inMilliseconds / milliseconds).clamp(0.0, 1.0).toDouble() * plotWidth;
     double y(num percent) =>
-        plotBottom - ((percent - 40) / 60).clamp(0.0, 1.0) * plotHeight;
+        plotBottom - ((percent - 40) / 60).clamp(0.0, 1.0).toDouble() * plotHeight;
 
     final grid = Paint()..color = gridColor..strokeWidth = 1;
     final textStyle = TextStyle(fontSize: 10, color: textColor);
