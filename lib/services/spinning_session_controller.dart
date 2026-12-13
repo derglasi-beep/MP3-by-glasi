@@ -43,6 +43,12 @@ class SpinningSessionController {
     _manualHeartRateTargetPercent = percent;
   }
 
+  /// Only actually ready audio playback counts as active exercise time.
+  static bool shouldAdvanceTrainingClock(
+    bool playing,
+    ProcessingState state,
+  ) => playing && state == ProcessingState.ready;
+
   Duration _offset = Duration.zero;
   DateTime? _runningSince;
   late final List<SpinningPhaseWindow> _phaseWindows;
@@ -104,8 +110,10 @@ class SpinningSessionController {
     });
     _syncWindowToCurrentTrack();
 
-    if (player.audio.playing &&
-        player.audio.processingState == ProcessingState.ready) {
+    if (shouldAdvanceTrainingClock(
+      player.audio.playing,
+      player.audio.processingState,
+    )) {
       _runningSince = DateTime.now();
     }
 
@@ -175,7 +183,7 @@ class SpinningSessionController {
 
       // Playing is merely an intent during loading/buffering. Only actual
       // ready playback advances the training clock or accumulates HR stats.
-      if (state.playing && state.processingState == ProcessingState.ready) {
+      if (shouldAdvanceTrainingClock(state.playing, state.processingState)) {
         // Song-controlled sessions may run past the planned duration.
         // Pausing and resuming must not permanently freeze that elapsed time.
         if (_runningSince == null) {
