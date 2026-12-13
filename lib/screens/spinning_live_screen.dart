@@ -31,7 +31,6 @@ class SpinningLiveScreen extends StatefulWidget {
 }
 
 class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
-  final SpinningPlaylistService planner = SpinningPlaylistService();
   Timer? _ticker;
   bool _phaseSwitching = false;
   DateTime? _aboveTargetSince;
@@ -423,25 +422,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     if (mounted) setState(() {});
   }
 
-  ({int min, int max}) _heartRateRange(
-    SpinningPhase phase,
-    CustomBpmSegment? custom,
-  ) {
-    if (custom != null &&
-        custom.minHeartRatePercent != null &&
-        custom.maxHeartRatePercent != null) {
-      return (
-        min: custom.minHeartRatePercent!,
-        max: custom.maxHeartRatePercent!,
-      );
-    }
-
-    return SpinningPlaylistService.heartRateRange(
-      widget.session.trainingProfile,
-      phase,
-    );
-  }
-
   Future<void> _editSessionHeartRateTarget() async {
     var selectedPercent =
         widget.session.manualHeartRateTargetPercent ?? 75;
@@ -604,31 +584,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     );
   }
 
-  ({CustomBpmSegment segment, Duration remaining})? _customSegmentAt(
-    Duration elapsed,
-  ) {
-    final profile = widget.customProfile;
-    if (profile == null) return null;
-
-    final durations =
-        planner.scaledCustomSegmentDurations(profile, widget.plan.duration);
-    if (durations.length != profile.segments.length) return null;
-
-    var cursor = Duration.zero;
-    for (var i = 0; i < profile.segments.length; i++) {
-      final end = cursor + durations[i];
-      if (elapsed < end || i == profile.segments.length - 1) {
-        final remaining = end - elapsed;
-        return (
-          segment: profile.segments[i],
-          remaining: remaining > Duration.zero ? remaining : Duration.zero,
-        );
-      }
-      cursor = end;
-    }
-    return null;
-  }
-
   String _phaseLabel(SpinningPhase phase) {
     if (widget.session.trainingProfile == SpinningTrainingProfile.interval &&
         widget.customProfile == null) {
@@ -669,10 +624,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
           builder: (context) {
             final elapsed = _sessionElapsed;
             final phaseWindow = _phaseWindowAt(elapsed);
-            final currentPhase = phaseWindow.phase;
-            final custom = widget.session.usesTimedIntervals
-                ? null
-                : _customSegmentAt(phaseWindow.start);
             final timedStep = widget.session.currentTimedStep;
             final phaseRemaining = widget.session.phaseRemaining;
             final nextPhase = phaseWindow.nextPhase;
