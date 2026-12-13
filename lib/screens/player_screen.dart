@@ -14,6 +14,7 @@ import '../services/online_bpm_service.dart';
 import '../services/online_artwork_service.dart';
 import '../services/bpm_fusion_service.dart';
 import '../services/heart_rate_sensor_service.dart';
+import '../services/library_duplicate_filter.dart';
 import '../services/library_service.dart';
 import '../services/music_scanner.dart';
 import '../services/settings_service.dart';
@@ -1178,7 +1179,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       return _visibleCache!;
     }
 
-    final result = tracks.where((t) =>
+    final filtered = tracks.where((t) =>
       q.isEmpty ||
       t.title.toLowerCase().contains(q) ||
       t.artist.toLowerCase().contains(q) ||
@@ -1189,6 +1190,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       return (bpmMin == null || tempo >= bpmMin!) &&
           (bpmMax == null || tempo <= bpmMax!);
     }).toList();
+
+    // Hide only confident same-file duplicates in the library view.
+    // The full library and playlists are not modified.
+    final result = LibraryDuplicateFilter.visibleTracks(filtered);
 
     int compare(Track a, Track b) {
       switch (sortMode) {
