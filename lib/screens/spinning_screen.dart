@@ -206,6 +206,202 @@ class _CurvePainter extends CustomPainter {
       oldDelegate.textColor != textColor;
 }
 
+
+class _HeartRatePlanningCard extends StatelessWidget {
+  final SpinningPlan plan;
+  final SpinningTrainingProfile profile;
+  final CustomBpmProfile? customProfile;
+  final int? maxHeartRate;
+
+  const _HeartRatePlanningCard({
+    required this.plan,
+    required this.profile,
+    required this.customProfile,
+    required this.maxHeartRate,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final windows = SpinningSessionController.phaseWindowsFor(
+      plan,
+      customProfile,
+    );
+    if (windows.isEmpty) return const SizedBox.shrink();
+
+    final ranges = <({Duration start, Duration end, int min, int max})>[];
+    for (var i = 0; i < windows.length; i++) {
+      final window = windows[i];
+      final standard = SpinningPlaylistService.heartRateRange(
+        profile,
+        window.phase,
+      );
+      // Custom HF targets belong to the chronological custom segment,
+      // not merely its phase (which may occur several times).
+      final custom = customProfile != null &&
+              i < customProfile!.segments.length
+          ? customProfile!.segments[i]
+          : null;
+      final min = custom?.minHeartRatePercent ?? standard.min;
+      final max = custom?.maxHeartRatePercent ?? standard.max;
+      ranges.add((
+        start: window.start,
+        end: window.end,
+        min: min < max ? min : max,
+        max: max > min ? max : min,
+      ));
+    }
+
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Geplante Herzfrequenzkurve',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              'HF-Zielbereiche über die Trainingszeit (% HFmax) – '
+              'keine gemessenen Pulswerte.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 140,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _HeartRatePlanningPainter(
+                  ranges: ranges,
+                  duration: plan.duration,
+                  lineColor: theme.colorScheme.primary,
+                  fillColor: theme.colorScheme.primary.withValues(alpha: .18),
+                  gridColor: theme.colorScheme.outlineVariant,
+                  textColor: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('0 min'),
+                Text('${plan.duration.inMinutes ~/ 2} min'),
+                Text('${plan.duration.inMinutes} min'),
+              ],
+            ),
+            if (maxHeartRate != null && maxHeartRate! > 0) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Dein HFmax: $maxHeartRate bpm · '
+                'Zielbereiche sind entsprechend umrechenbar.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeartRatePlanningPainter extends CustomPainter {
+  final List<({Duration start, Duration end, int min, int max})> ranges;
+  final Duration duration;
+  final Color lineColor;
+  final Color fillColor;
+  final Color gridColor;
+  final Color textColor;
+
+  const _HeartRatePlanningPainter({
+    required this.ranges,
+    required this.duration,
+    required this.lineColor,
+    required this.fillColor,
+    required this.gridColor,
+    required this.textColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (ranges.isEmpty || duration.inMilliseconds <= 0) return;
+    const left = 38.0;
+    const top = 8.0;
+    const bottom = 8.0;
+    final plotWidth = (size.width - left - 4).clamp(1.0, double.infinity);
+    final plotHeight = (size.height - top - bottom).clamp(1.0, double.infinity);
+    final plotBottom = top + plotHeight;
+    final milliseconds = duration.inMilliseconds.toDouble();
+
+    double x(Duration t) => left +
+        (t.inMilliseconds / milliseconds).clamp(0.0, 1.0) * plotWidth;
+    double y(num percent) =>
+        plotBottom - ((percent - 40) / 60).clamp(0.0, 1.0) * plotHeight;
+
+    final grid = Paint()..color = gridColor..strokeWidth = 1;
+    final textStyle = TextStyle(fontSize: 10, color: textColor);
+    for (final p in [40, 60, 80, 100]) {
+      final py = y(p);
+      canvas.drawLine(Offset(left, py), Offset(size.width - 4, py), grid);
+      final label = TextPainter(
+        text: TextSpan(text: '$p%', style: textStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      label.paint(canvas, Offset(0, py - label.height / 2));
+    }
+
+    final bandPaint = Paint()..color = fillColor;
+    final targetLine = Paint()
+      ..color = lineColor
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    final boundary = Paint()
+      ..color = lineColor.withValues(alpha: .40)
+      ..strokeWidth = 1;
+
+    double? previousY;
+    for (final range in ranges) {
+      final startX = x(range.start);
+      final endX = x(range.end);
+      if (endX <= startX) continue;
+      final upper = y(range.max);
+      final lower = y(range.min);
+      canvas.drawRect(
+        Rect.fromLTRB(startX, upper, endX, lower),
+        bandPaint,
+      );
+      final middle = y((range.min + range.max) / 2);
+      if (previousY != null) {
+        canvas.drawLine(
+          Offset(startX, previousY),
+          Offset(startX, middle),
+          targetLine,
+        );
+      }
+      canvas.drawLine(Offset(startX, middle), Offset(endX, middle), targetLine);
+      if (startX > left) {
+        canvas.drawLine(
+          Offset(startX, top),
+          Offset(startX, plotBottom),
+          boundary,
+        );
+      }
+      previousY = middle;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HeartRatePlanningPainter old) =>
+      old.ranges != ranges ||
+      old.duration != duration ||
+      old.lineColor != lineColor ||
+      old.fillColor != fillColor ||
+      old.gridColor != gridColor ||
+      old.textColor != textColor;
+}
+
 class _SpinningScreenState extends State<SpinningScreen> {
   final planner = SpinningPlaylistService();
   final library = LibraryService();
@@ -2590,6 +2786,13 @@ class _SpinningScreenState extends State<SpinningScreen> {
           plan: p,
           profile: trainingProfile,
           displayBpm: _displayBpm,
+        ),
+        const SizedBox(height: 10),
+        _HeartRatePlanningCard(
+          plan: p,
+          profile: trainingProfile,
+          customProfile: _activeCustomProfile,
+          maxHeartRate: _activeCustomProfile?.maxHeartRate ?? _maxHeartRate,
         ),
         const SizedBox(height: 14),
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
