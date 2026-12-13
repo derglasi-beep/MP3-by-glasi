@@ -35,7 +35,7 @@ class SpinningActivityExportService {
       final percent = maxHr != null && maxHr > 0
           ? (sample.bpm * 100 / maxHr).round().toString()
           : '';
-      output.write('\\r\\n$seconds;$clock;${sample.bpm};$percent');
+      output.write('\r\n$seconds;$clock;${sample.bpm};$percent');
     }
     return output.toString();
   }
