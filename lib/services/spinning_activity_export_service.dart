@@ -236,7 +236,7 @@ class SpinningActivityExportService {
           ...u32(0), // below zone 1 (not separately tracked)
           for (var zone = 1; zone <= 5; zone++)
             ...u32(((entry.zoneSeconds[zone] ?? 0)
-                    .clamp(0, duration)) * 1000),
+                    .clamp(0, duration)).toInt() * 1000),
         ],
         boundaries,
       ]);
