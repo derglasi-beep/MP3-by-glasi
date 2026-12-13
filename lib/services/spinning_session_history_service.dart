@@ -69,6 +69,18 @@ class SpinningSessionHistoryEntry {
             Map<String, dynamic>.from(item),
           );
           if (sample != null) pulseSamples.add(sample);
+        } else if (item is List && item.length == 2) {
+          // Compact format for new recordings: [elapsedSeconds, bpm].
+          // Legacy recordings with named JSON fields remain readable.
+          final seconds = item[0];
+          final bpm = item[1];
+          if (seconds is int && seconds >= 0 &&
+              bpm is int && bpm > 0 && bpm < 255) {
+            pulseSamples.add(SpinningHeartRateSample(
+              secondsFromStart: seconds,
+              bpm: bpm,
+            ));
+          }
         }
       }
     }
@@ -110,8 +122,12 @@ class SpinningSessionHistoryEntry {
             entry.key.toString(): entry.value,
         },
         'tracks': tracks.map((track) => track.toJson()).toList(growable: false),
-        'heartRateSamples': heartRateSamples
-            .map((sample) => sample.toJson()).toList(growable: false),
+        // Store two integers rather than repeated field-name objects.
+        // Old snapshots still load through the Map branch above.
+        'heartRateSamples': [
+          for (final sample in heartRateSamples)
+            [sample.secondsFromStart, sample.bpm],
+        ],
         'completed': completed,
         'name': name,
         'note': note,
