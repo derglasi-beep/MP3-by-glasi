@@ -1770,7 +1770,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   Future<int> _replaceAndroidLibrary(List<Track> found) async {
     final saved = await library.loadTracks();
-    final previous = <String, Track>{
+    // MediaStore may change a file URI while retaining the track identity.
+    // Prefer the stable ID, then the path, so manually verified BPM survives.
+    final previousById = <String, Track>{
+      for (final track in saved) track.id: track,
+      for (final track in tracks) track.id: track,
+    };
+    final previousByPath = <String, Track>{
       for (final track in saved) track.path: track,
       for (final track in tracks) track.path: track,
     };
@@ -1781,7 +1787,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
     final refreshed = <Track>[];
     for (final incoming in found) {
-      final existing = previous[incoming.path];
+      final existing = previousById[incoming.id] ?? previousByPath[incoming.path];
       final cached = cache[incoming.path];
 
       refreshed.add(
