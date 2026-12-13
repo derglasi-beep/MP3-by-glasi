@@ -30,9 +30,7 @@ class SpinningActivityExportService {
       ..writeln('      <Id>$id</Id>')
       ..writeln('      <Lap StartTime="$id">')
       ..writeln('        <TotalTimeSeconds>$duration</TotalTimeSeconds>')
-      ..writeln('        <DistanceMeters>0.0</DistanceMeters>')
-      ..writeln('        <Intensity>Active</Intensity>')
-      ..writeln('        <TriggerMethod>Manual</TriggerMethod>');
+      ..writeln('        <DistanceMeters>0.0</DistanceMeters>');
     if (avgHr != null && avgHr > 0) {
       buffer.writeln(
         '        <AverageHeartRateBpm><Value>$avgHr</Value></AverageHeartRateBpm>',
@@ -43,7 +41,30 @@ class SpinningActivityExportService {
         '        <MaximumHeartRateBpm><Value>$maxHr</Value></MaximumHeartRateBpm>',
       );
     }
-    // A summary-only TCX must not contain invented Trackpoints.
+    buffer
+      ..writeln('        <Intensity>Active</Intensity>')
+      ..writeln('        <TriggerMethod>Manual</TriggerMethod>');
+    final recorded = entry.heartRateSamples
+        .where((sample) =>
+            sample.secondsFromStart >= 0 &&
+            sample.secondsFromStart <= duration)
+        .toList()
+      ..sort((a, b) => a.secondsFromStart.compareTo(b.secondsFromStart));
+    if (recorded.isNotEmpty) {
+      buffer.writeln('        <Track>');
+      for (final sample in recorded) {
+        final time = start
+            .add(Duration(seconds: sample.secondsFromStart))
+            .toIso8601String();
+        buffer
+          ..writeln('          <Trackpoint>')
+          ..writeln('            <Time>$time</Time>')
+          ..writeln('            <HeartRateBpm><Value>${sample.bpm}'
+              '</Value></HeartRateBpm>')
+          ..writeln('          </Trackpoint>');
+      }
+      buffer.writeln('        </Track>');
+    }
     buffer.writeln('      </Lap>');
     if (notes.isNotEmpty) {
       buffer.writeln('      <Notes>${_xmlEscape(notes)}</Notes>');
@@ -116,11 +137,29 @@ class SpinningActivityExportService {
     ]);
     data(1, [u32(start), u8(0), u8(0)]);
 
-    // Timestamp-only record markers encode genuine boundaries, not fake
-    // telemetry. FIT Activity files expect at least one Record message.
-    definition(2, 20, [(num: 253, size: 4, type: 134)]);
-    data(2, [u32(start)]);
-    if (duration > 0) data(2, [u32(end)]);
+    // FIT Activity files expect Record messages. Only attach actual HR
+    // samples when they were recorded; old sessions get time markers only.
+    final samples = entry.heartRateSamples
+        .where((sample) =>
+            sample.secondsFromStart >= 0 &&
+            sample.secondsFromStart <= duration &&
+            sample.bpm > 0 &&
+            sample.bpm < 255)
+        .toList()
+      ..sort((a, b) => a.secondsFromStart.compareTo(b.secondsFromStart));
+    if (samples.isEmpty) {
+      definition(2, 20, [(num: 253, size: 4, type: 134)]);
+      data(2, [u32(start)]);
+      if (duration > 0) data(2, [u32(end)]);
+    } else {
+      definition(2, 20, [
+        (num: 253, size: 4, type: 134),
+        (num: 3, size: 1, type: 2), // recorded heart rate
+      ]);
+      for (final sample in samples) {
+        data(2, [u32(start + sample.secondsFromStart), u8(sample.bpm)]);
+      }
+    }
 
     // 21 event: timer stop
     data(1, [u32(end), u8(0), u8(1)]);
