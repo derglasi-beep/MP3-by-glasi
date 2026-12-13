@@ -30,7 +30,9 @@ class SpinningActivityExportService {
       ..writeln('      <Id>$id</Id>')
       ..writeln('      <Lap StartTime="$id">')
       ..writeln('        <TotalTimeSeconds>$duration</TotalTimeSeconds>')
-      ..writeln('        <DistanceMeters>0.0</DistanceMeters>');
+      ..writeln('        <DistanceMeters>0.0</DistanceMeters>')
+      // TCX Lap requires calories; zero means unavailable, not estimated.
+      ..writeln('        <Calories>0</Calories>');
     if (avgHr != null && avgHr > 0) {
       buffer.writeln(
         '        <AverageHeartRateBpm><Value>$avgHr</Value></AverageHeartRateBpm>',
@@ -125,9 +127,11 @@ class SpinningActivityExportService {
     definition(0, 0, [
       (num: 0, size: 1, type: 0), // activity
       (num: 1, size: 2, type: 132), // manufacturer: development
+      (num: 2, size: 2, type: 132), // app product identifier
+      (num: 3, size: 4, type: 140), // local export serial (uint32z)
       (num: 4, size: 4, type: 134), // creation time
     ]);
-    data(0, [u8(4), u16(255), u32(start)]);
+    data(0, [u8(4), u16(255), u16(1), u32(1), u32(start)]);
 
     // 21 event: timer start
     definition(1, 21, [
