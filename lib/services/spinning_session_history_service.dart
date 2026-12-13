@@ -185,8 +185,12 @@ class SpinningSessionHistoryService {
     return pending;
   }
 
-  Future<List<SpinningSessionHistoryEntry>> load() =>
-      _readEntries(strict: false);
+  Future<List<SpinningSessionHistoryEntry>> load() async {
+    // When the history screen opens while a session is being saved, show
+    // the fully written snapshot rather than the previous one.
+    await _writeTail;
+    return _readEntries(strict: false);
+  }
 
   Future<List<SpinningSessionHistoryEntry>> _readEntries({
     required bool strict,
