@@ -713,7 +713,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
         child: Builder(
           builder: (context) {
             final elapsed = _sessionElapsed;
-            final point = _pointAt(elapsed);
             final phaseWindow = _phaseWindowAt(elapsed);
             final currentPhase = phaseWindow.phase;
             final custom = widget.session.usesTimedIntervals
@@ -1635,7 +1634,7 @@ class _SessionHeartRateMiniChart extends StatelessWidget {
             maxHeartRate != null &&
             maxHeartRate > 0;
         final livePercent = validPulse
-            ? state.bpm! / maxHeartRate! * 100
+            ? state.bpm! / maxHeartRate * 100
             : null;
 
         return Column(
