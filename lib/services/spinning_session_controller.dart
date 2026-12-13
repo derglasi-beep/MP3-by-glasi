@@ -153,7 +153,14 @@ class SpinningSessionController {
             : phaseCeiling == null
                 ? ceiling
                 : (ceiling < phaseCeiling ? ceiling : phaseCeiling);
-        final sessionCeiling = _manualHeartRateTargetPercent ?? effectiveCeiling;
+        // Manual targets are session-only and may lower, but never raise,
+        // the safe ceiling of the current phase or song.
+        final manual = _manualHeartRateTargetPercent;
+        final sessionCeiling = manual == null
+            ? effectiveCeiling
+            : effectiveCeiling == null
+                ? manual
+                : (manual < effectiveCeiling ? manual : effectiveCeiling);
         if (sessionCeiling != null) {
           _targetMeasuredSeconds++;
           if (bpm / max * 100 > sessionCeiling) {
