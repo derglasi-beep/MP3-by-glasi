@@ -754,24 +754,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         : _customHeartRate(custom.segment))
                     : 'Max $songMax % HFmax (Titel)';
             final phaseTitle = phaseWindow.label;
-            final selection = widget.plan.selections.where(
-              (item) => item.track.id == currentTrack?.id,
-            );
-            final intervalSpecs = SpinningPlaylistService.intervalPhases;
-            final intervalPhaseSpec = timedStep == null
-                ? null
-                : intervalSpecs.where((spec) => spec.phase == timedStep.phase);
-            // Phase targets are already planned as cadence-oriented BPM.
-            // Halving them again produced misleading values (e.g. 46 RPM).
-            final phaseTargetRpm = timedStep != null &&
-                    intervalPhaseSpec != null &&
-                    intervalPhaseSpec.isNotEmpty
-                ? ((intervalPhaseSpec.first.minBpm +
-                            intervalPhaseSpec.first.maxBpm) /
-                        2).round()
-                : selection.isNotEmpty
-                    ? selection.first.targetBpm.round()
-                    : point?.targetBpm.round();
             // The song's beat can be pedalled at half time when its
             // analyzed music BPM is high. This is a rhythm suggestion,
             // not a measured pedalling cadence.
@@ -900,14 +882,10 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 10),
-                        Text(
-                          'Geplantes Phasenziel: '
-                          '${phaseTargetRpm == null ? '—' : '$phaseTargetRpm U/min'}'
-                          ' · Aus dem Musiktempo abgeleitete Empfehlung,'
-                          ' nicht gemessen.',
-                          style: Theme.of(context).textTheme.bodySmall,
-                          textAlign: TextAlign.center,
+                        const SizedBox(height: 8),
+                        _SessionHeartRateMiniChart(
+                          session: widget.session,
+                          elapsed: elapsed,
                         ),
                       ],
                     ),
@@ -1585,4 +1563,225 @@ class _LiveValue extends StatelessWidget {
           ),
         ],
       );
+}
+
+class _SessionHeartRateMiniChart extends StatelessWidget {
+  final SpinningSessionController session;
+  final Duration elapsed;
+
+  const _SessionHeartRateMiniChart({
+    required this.session,
+    required this.elapsed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ranges = <({Duration start, Duration end, int min, int max})>[];
+    if (session.usesTimedIntervals) {
+      for (final step in session.timedSchedule.steps) {
+        final range = SpinningPlaylistService.heartRateRange(
+          session.trainingProfile,
+          step.phase,
+        );
+        ranges.add((
+          start: step.start,
+          end: step.end,
+          min: range.min,
+          max: range.max,
+        ));
+      }
+    } else {
+      final windows = SpinningSessionController.phaseWindowsFor(
+        session.plan,
+        session.customProfile,
+      );
+      for (var i = 0; i < windows.length; i++) {
+        final window = windows[i];
+        final custom = session.customProfile;
+        final customSegment = custom != null && i < custom.segments.length
+            ? custom.segments[i]
+            : null;
+        final standard = SpinningPlaylistService.heartRateRange(
+          session.trainingProfile,
+          window.phase,
+        );
+        ranges.add((
+          start: window.start,
+          end: window.end,
+          min: customSegment?.minHeartRatePercent ?? standard.min,
+          max: customSegment?.maxHeartRatePercent ?? standard.max,
+        ));
+      }
+    }
+    if (ranges.isEmpty) return const SizedBox.shrink();
+
+    final colors = Theme.of(context).colorScheme;
+    return StreamBuilder<HeartRateSensorState>(
+      stream: session.heartRateSensor.stateStream,
+      initialData: session.heartRateSensor.state,
+      builder: (context, snapshot) {
+        final state = snapshot.data ??
+            const HeartRateSensorState.disconnected();
+        final measuredAt = state.measuredAt;
+        final now = DateTime.now();
+        final maxHeartRate = session.maxHeartRate;
+        final validPulse =
+            state.status == HeartRateSensorStatus.connected &&
+            measuredAt != null &&
+            !measuredAt.isAfter(now) &&
+            now.difference(measuredAt) <= const Duration(seconds: 4) &&
+            state.bpm != null &&
+            state.bpm! > 0 &&
+            maxHeartRate != null &&
+            maxHeartRate > 0;
+        final livePercent = validPulse
+            ? state.bpm! / maxHeartRate * 100
+            : null;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: 80,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _SessionHeartRateMiniPainter(
+                  ranges: ranges,
+                  duration: session.plan.duration,
+                  elapsed: elapsed,
+                  livePercent: livePercent,
+                  plannedColor: colors.primary,
+                  bandColor: colors.primary.withValues(alpha: .14),
+                  progressColor: colors.onSurface,
+                  actualColor: colors.error,
+                  gridColor: colors.outlineVariant,
+                ),
+              ),
+            ),
+            const SizedBox(height: 3),
+            Row(
+              children: [
+                Icon(Icons.circle, size: 9, color: colors.onSurface),
+                const SizedBox(width: 4),
+                Text('Jetzt', style: Theme.of(context).textTheme.labelSmall),
+                const SizedBox(width: 12),
+                if (livePercent != null) ...[
+                  Icon(Icons.circle, size: 9, color: colors.error),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Puls: ${livePercent.round()} % HFmax',
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                ] else
+                  Text(
+                    'Geplante HF · Live-Punkt mit Sensor und HFmax',
+                    style: Theme.of(context).textTheme.labelSmall,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _SessionHeartRateMiniPainter extends CustomPainter {
+  final List<({Duration start, Duration end, int min, int max})> ranges;
+  final Duration duration;
+  final Duration elapsed;
+  final double? livePercent;
+  final Color plannedColor;
+  final Color bandColor;
+  final Color progressColor;
+  final Color actualColor;
+  final Color gridColor;
+
+  const _SessionHeartRateMiniPainter({
+    required this.ranges,
+    required this.duration,
+    required this.elapsed,
+    required this.livePercent,
+    required this.plannedColor,
+    required this.bandColor,
+    required this.progressColor,
+    required this.actualColor,
+    required this.gridColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (ranges.isEmpty || duration.inMilliseconds <= 0 ||
+        size.width <= 0 || size.height <= 0) {
+      return;
+    }
+    const inset = 7.0;
+    final width = (size.width - 2 * inset).clamp(1.0, double.infinity);
+    final height = (size.height - 2 * inset).clamp(1.0, double.infinity);
+    final total = duration.inMilliseconds;
+    double x(Duration t) => inset +
+        (t.inMilliseconds / total).clamp(0.0, 1.0) * width;
+    double y(num percent) => inset + height *
+        (1 - ((percent - 40) / 60).clamp(0.0, 1.0));
+
+    final grid = Paint()..color = gridColor..strokeWidth = 1;
+    for (final percent in [60, 80]) {
+      canvas.drawLine(
+        Offset(inset, y(percent)),
+        Offset(size.width - inset, y(percent)),
+        grid,
+      );
+    }
+    final fill = Paint()..color = bandColor;
+    final stroke = Paint()
+      ..color = plannedColor
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    double? previousY;
+    for (final range in ranges) {
+      final a = x(range.start);
+      final b = x(range.end);
+      if (b <= a) continue;
+      final upper = y(range.max);
+      final lower = y(range.min);
+      canvas.drawRect(
+        Rect.fromLTRB(a, upper < lower ? upper : lower,
+            b, upper > lower ? upper : lower),
+        fill,
+      );
+      final middle = y((range.min + range.max) / 2);
+      if (previousY != null) {
+        canvas.drawLine(Offset(a, previousY), Offset(a, middle), stroke);
+      }
+      canvas.drawLine(Offset(a, middle), Offset(b, middle), stroke);
+      previousY = middle;
+    }
+
+    final currentX = x(elapsed);
+    final currentRange = ranges.lastWhere(
+      (range) => elapsed < range.end,
+      orElse: () => ranges.last,
+    );
+    final targetY = y((currentRange.min + currentRange.max) / 2);
+    canvas.drawLine(
+      Offset(currentX, inset),
+      Offset(currentX, size.height - inset),
+      Paint()..color = progressColor.withValues(alpha: .35)..strokeWidth = 1,
+    );
+    canvas.drawCircle(Offset(currentX, targetY), 5,
+        Paint()..color = progressColor);
+    canvas.drawCircle(Offset(currentX, targetY), 2,
+        Paint()..color = plannedColor);
+
+    if (livePercent != null) {
+      final actual = Offset(currentX, y(livePercent!));
+      canvas.drawCircle(actual, 6, Paint()..color = actualColor);
+      canvas.drawCircle(actual, 3,
+          Paint()..color = progressColor);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SessionHeartRateMiniPainter old) => true;
 }
