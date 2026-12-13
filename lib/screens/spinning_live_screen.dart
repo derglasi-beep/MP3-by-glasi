@@ -33,7 +33,6 @@ class SpinningLiveScreen extends StatefulWidget {
 class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
   final SpinningPlaylistService planner = SpinningPlaylistService();
   Timer? _ticker;
-  int? _liveManualHeartRatePercent;
   bool _phaseSwitching = false;
   DateTime? _aboveTargetSince;
   String? _pulseTargetKey;
@@ -42,7 +41,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
   @override
   void initState() {
     super.initState();
-    _liveManualHeartRatePercent = widget.session.manualHeartRateTargetPercent;
 
     _trackSub = widget.player.currentTrackStream.listen((_) {
       _aboveTargetSince = null;
@@ -491,7 +489,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     if (!mounted || newPercent == null) return;
     final manual = newPercent == 0 ? null : newPercent;
     widget.session.setManualHeartRateTargetPercent(manual);
-    setState(() => _liveManualHeartRatePercent = manual);
+    setState(() {});
     _updatePulseWarning();
   }
 
