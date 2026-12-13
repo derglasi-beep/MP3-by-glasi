@@ -910,7 +910,8 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             SizedBox(
-                              width: constraints.maxWidth * .38,
+                              // Reserve only 30% for values so the HF preview stays readable.
+                              width: constraints.maxWidth * .30,
                               child: values,
                             ),
                             const SizedBox(width: 12),
