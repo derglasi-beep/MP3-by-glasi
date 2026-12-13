@@ -417,6 +417,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
   List<CustomBpmProfile> _customProfiles = const <CustomBpmProfile>[];
   String? _activeCustomProfileId;
   int? _maxHeartRate;
+  bool _planningHeartRateExpanded = true;
   SpinningPlan? plan;
   final Map<String, int> _songHeartRateLimits = <String, int>{};
   final Map<String, Set<SpinningPhase>> _phaseEligibility =
@@ -2140,19 +2141,19 @@ class _SpinningScreenState extends State<SpinningScreen> {
   }
 
   Future<void> _addPlanTrack() async {
-    final current = plan;
-    if (current == null) return;
+    if (plan == null) return;
 
     var query = '';
-    final used = current.tracks.map((track) => track.id).toSet();
-
-    final selected = await showDialog<Track>(
+    // Keep this dialog open after adding a song: multiple additions should
+    // not require reopening the whole planner for each track.
+    final selectedIds = plan!.tracks.map((track) => track.id).toSet();
+    await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
           final q = query.trim().toLowerCase();
           final available = _activeLibrary.where((track) {
-            if (used.contains(track.id)) return false;
+            if (selectedIds.contains(track.id)) return false;
             if (track.bpm == null || track.bpm! <= 0) return false;
             if (q.isEmpty) return true;
             return track.title.toLowerCase().contains(q) ||
@@ -2161,8 +2162,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
           }).toList(growable: true)
             ..sort((a, b) {
               final artist = a.artist.toLowerCase().compareTo(
-                    b.artist.toLowerCase(),
-                  );
+                b.artist.toLowerCase(),
+              );
               if (artist != 0) return artist;
               return a.title.toLowerCase().compareTo(b.title.toLowerCase());
             });
@@ -2171,11 +2172,16 @@ class _SpinningScreenState extends State<SpinningScreen> {
             title: const Text('Titel zur Session hinzufügen'),
             content: SizedBox(
               width: 620,
-              height: 600,
+              height: (MediaQuery.sizeOf(dialogContext).height -
+                      MediaQuery.viewInsetsOf(dialogContext).bottom -
+                      MediaQuery.paddingOf(dialogContext).vertical -
+                      210)
+                  .clamp(120.0, 550.0)
+                  .toDouble(),
               child: Column(
                 children: [
                   TextField(
-                    autofocus: true,
+                    autofocus: false,
                     decoration: const InputDecoration(
                       prefixIcon: Icon(Icons.search),
                       hintText: 'Titel, Interpret oder Album',
@@ -2186,7 +2192,10 @@ class _SpinningScreenState extends State<SpinningScreen> {
                   const SizedBox(height: 8),
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Text('${available.length} passende Titel'),
+                    child: Text(
+                      '${available.length} passende Titel · '
+                      '${selectedIds.length} in der Session',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Expanded(
@@ -2202,11 +2211,23 @@ class _SpinningScreenState extends State<SpinningScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
-                            '${track.artist} · ${_bpmText(track.bpm!)}',
+                            '${track.artist} · ${track.bpm!.round()} BPM',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          onTap: () => Navigator.pop(dialogContext, track),
+                          onTap: () {
+                            final current = plan;
+                            if (current == null ||
+                                selectedIds.contains(track.id)) {
+                              return;
+                            }
+                            selectedIds.add(track.id);
+                            _replacePlanTracks([
+                              ...current.tracks,
+                              track,
+                            ]);
+                            setDialogState(() {});
+                          },
                         );
                       },
                     ),
@@ -2215,19 +2236,15 @@ class _SpinningScreenState extends State<SpinningScreen> {
               ),
             ),
             actions: [
-              TextButton(
+              FilledButton(
                 onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Abbrechen'),
+                child: const Text('Fertig'),
               ),
             ],
           );
         },
       ),
     );
-
-    if (selected == null || !mounted) return;
-    final next = List<Track>.from(current.tracks)..add(selected);
-    _replacePlanTracks(next);
   }
 
   Future<void> _editSongHeartRateLimit(Track track) async {
@@ -2788,11 +2805,24 @@ class _SpinningScreenState extends State<SpinningScreen> {
           displayBpm: _displayBpm,
         ),
         const SizedBox(height: 10),
-        _HeartRatePlanningCard(
-          plan: p,
-          profile: trainingProfile,
-          customProfile: _activeCustomProfile,
-          maxHeartRate: _activeCustomProfile?.maxHeartRate ?? _maxHeartRate,
+        Card(
+          child: ExpansionTile(
+            key: const PageStorageKey('planning-heart-rate-chart'),
+            initiallyExpanded: _planningHeartRateExpanded,
+            onExpansionChanged: (expanded) =>
+                setState(() => _planningHeartRateExpanded = expanded),
+            leading: const Icon(Icons.favorite_outline),
+            title: const Text('Geplante Herzfrequenzkurve'),
+            subtitle: const Text('HF-Zielbereiche über die Session'),
+            children: [
+              _HeartRatePlanningCard(
+                plan: p,
+                profile: trainingProfile,
+                customProfile: _activeCustomProfile,
+                maxHeartRate: _activeCustomProfile?.maxHeartRate ?? _maxHeartRate,
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 14),
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
