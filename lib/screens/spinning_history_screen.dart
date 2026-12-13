@@ -154,6 +154,18 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ['Titel', 'Interpret'],
       for (final track in entry.tracks) [track.title, track.artist],
     ];
+    // Detailed readings are available in the same CSV after the summary;
+    // a legacy session explicitly shows that no pulse timeline exists.
+    final timeline = SpinningActivityExportService().pulseTimelineCsv(entry);
+    rows.add([]);
+    if (entry.heartRateSamples.isEmpty) {
+      rows.add(['Pulsverlauf', 'Keine zeitlichen Pulsmesswerte gespeichert']);
+    } else {
+      rows.add(['Pulsverlauf · echte HF-Sensordaten']);
+      for (final line in timeline.split('\\r\\n')) {
+        rows.add(line.split(';'));
+      }
+    }
 
     return rows
         .map((row) => row.map(_csvCell).join(';'))
