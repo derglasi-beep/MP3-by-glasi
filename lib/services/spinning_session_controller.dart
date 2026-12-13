@@ -104,7 +104,8 @@ class SpinningSessionController {
     });
     _syncWindowToCurrentTrack();
 
-    if (player.audio.playing) {
+    if (player.audio.playing &&
+        player.audio.processingState == ProcessingState.ready) {
       _runningSince = DateTime.now();
     }
 
@@ -172,7 +173,9 @@ class SpinningSessionController {
         return;
       }
 
-      if (state.playing) {
+      // Playing is merely an intent during loading/buffering. Only actual
+      // ready playback advances the training clock or accumulates HR stats.
+      if (state.playing && state.processingState == ProcessingState.ready) {
         // Song-controlled sessions may run past the planned duration.
         // Pausing and resuming must not permanently freeze that elapsed time.
         if (_runningSince == null) {
