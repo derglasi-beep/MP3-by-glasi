@@ -732,19 +732,25 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
             final intervalPhaseSpec = timedStep == null
                 ? null
                 : intervalSpecs.where((spec) => spec.phase == timedStep.phase);
-            final targetBpm = timedStep != null &&
+            // Phase targets are already planned as cadence-oriented BPM.
+            // Halving them again produced misleading values (e.g. 46 RPM).
+            final phaseTargetRpm = timedStep != null &&
                     intervalPhaseSpec != null &&
                     intervalPhaseSpec.isNotEmpty
-                ? _displayBpm(
-                    (intervalPhaseSpec.first.minBpm +
+                ? ((intervalPhaseSpec.first.minBpm +
                             intervalPhaseSpec.first.maxBpm) /
-                        2,
-                  ).round()
+                        2).round()
                 : selection.isNotEmpty
-                    ? _displayBpm(selection.first.targetBpm).round()
-                    : point == null
-                        ? null
-                        : _displayBpm(point.targetBpm).round();
+                    ? selection.first.targetBpm.round()
+                    : point?.targetBpm.round();
+            // The song's beat can be pedalled at half time when its
+            // analyzed music BPM is high. This is a rhythm suggestion,
+            // not a measured pedalling cadence.
+            final songRhythmRpm = currentTrack?.bpm == null
+                ? null
+                : (widget.sprintMode || currentTrack!.bpm! < 120
+                    ? currentTrack.bpm!
+                    : currentTrack.bpm! / 2).round();
 
             return ListView(
               padding: const EdgeInsets.all(16),
@@ -837,10 +843,10 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         Expanded(
                           child: _LiveValue(
                             icon: Icons.speed,
-                            label: 'Trittziel',
-                            value: targetBpm == null
+                            label: 'Song-Rhythmus',
+                            value: songRhythmRpm == null
                                 ? '—'
-                                : '$targetBpm BPM',
+                                : '$songRhythmRpm U/min',
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -852,6 +858,15 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Geplantes Phasenziel: '
+                      '${phaseTargetRpm == null ? '—' : '$phaseTargetRpm U/min'}'
+                      ' · Song-Rhythmus ist eine Orientierung,'
+                      ' keine gemessene Trittfrequenz.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                      textAlign: TextAlign.center,
                     ),
                   ),
                 ),
