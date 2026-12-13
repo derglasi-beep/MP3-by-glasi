@@ -188,7 +188,22 @@ class SpinningActivityExportService {
       u8(_validHeartRate(entry.maxHeartRate)),
     ]);
 
-    // 18 session: indoor cycling (sport=2, sub_sport=6)
+    // Legacy history may only have a summary. Reuse real zone times if
+    // available, including below-zone-1 = 0 (not tracked separately).
+    final zoneTotal = entry.zoneSeconds.values.fold<int>(
+      0,
+      (total, seconds) => total + (seconds > 0 ? seconds : 0),
+    );
+    final configuredMax = entry.configuredMaxHeartRate;
+    final hasZones = zoneTotal > 0 && configuredMax != null &&
+        configuredMax > 0 && configuredMax < 255;
+    final zoneTimes = <int>[
+      0, // below zone 1, not separately recorded
+      for (var zone = 1; zone <= 5; zone++)
+        ((entry.zoneSeconds[zone] ?? 0).clamp(0, duration)).toInt() * 1000,
+    ];
+
+    // 18 session: indoor cycling (sport=2, sub_sport=6).
     definition(4, 18, [
       (num: 253, size: 4, type: 134),
       (num: 2, size: 4, type: 134),
@@ -200,24 +215,22 @@ class SpinningActivityExportService {
       (num: 1, size: 1, type: 0),
       (num: 16, size: 1, type: 2),
       (num: 17, size: 1, type: 2),
+      if (hasZones) (num: 65, size: 24, type: 134),
     ]);
     data(4, [
       u32(end), u32(start), u32(elapsedMillis), u32(elapsedMillis),
       u8(2), u8(6), u8(8), u8(1), // cycling / indoor / session / stop
       u8(_validHeartRate(entry.averageHeartRate)),
       u8(_validHeartRate(entry.maxHeartRate)),
+      if (hasZones) [
+        for (final millis in zoneTimes) ...u32(millis),
+      ],
     ]);
 
-    // 216 time_in_zone: per-zone durations already measured by the
-    // session controller. Zone 1 currently covers <60% HFmax, with zones
-    // 2–5 starting at 60/70/80/90%; do not map these to Zepp's separate
-    // user-configured zone thresholds without real data.
-    final zoneTotal = entry.zoneSeconds.values
-        .fold<int>(0, (total, seconds) =>
-            total + (seconds > 0 ? seconds : 0));
-    final configuredMax = entry.configuredMaxHeartRate;
-    if (zoneTotal > 0 && configuredMax != null &&
-        configuredMax > 0 && configuredMax < 255) {
+    // 216 time_in_zone: time distributions and boundaries are from the
+    // recorded workout, not guessed from its average heart rate. Zone 1
+    // covers <60% HFmax; zones 2–5 begin at 60/70/80/90%.
+    if (hasZones) {
       final boundaries = <int>[
         for (final percent in [60, 70, 80, 90])
           (configuredMax * percent / 100).round().clamp(1, 254).toInt(),
@@ -232,12 +245,7 @@ class SpinningActivityExportService {
       data(6, [
         u16(18),
         u16(0),
-        [
-          ...u32(0), // below zone 1 (not separately tracked)
-          for (var zone = 1; zone <= 5; zone++)
-            ...u32(((entry.zoneSeconds[zone] ?? 0)
-                    .clamp(0, duration)).toInt() * 1000),
-        ],
+        [for (final millis in zoneTimes) ...u32(millis)],
         boundaries,
       ]);
     }
