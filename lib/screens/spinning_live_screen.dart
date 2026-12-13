@@ -746,11 +746,12 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
             // The song's beat can be pedalled at half time when its
             // analyzed music BPM is high. This is a rhythm suggestion,
             // not a measured pedalling cadence.
-            final songRhythmRpm = currentTrack?.bpm == null
+            final trackMusicBpm = currentTrack?.bpm;
+            final songRhythmRpm = trackMusicBpm == null
                 ? null
-                : (widget.sprintMode || currentTrack!.bpm! < 120
-                    ? currentTrack.bpm!
-                    : currentTrack.bpm! / 2).round();
+                : (widget.sprintMode || trackMusicBpm < 120
+                    ? trackMusicBpm
+                    : trackMusicBpm / 2).round();
 
             return ListView(
               padding: const EdgeInsets.all(16),
