@@ -14,6 +14,7 @@ class SpinningSessionHistoryEntry {
   final int? aboveTargetSeconds;
   final int? targetMeasuredSeconds;
   final List<SpinningHistoryTrack> tracks;
+  final List<SpinningHeartRateSample> heartRateSamples;
   final bool completed;
   final String name;
   final String note;
@@ -29,6 +30,7 @@ class SpinningSessionHistoryEntry {
     this.aboveTargetSeconds,
     this.targetMeasuredSeconds,
     required this.tracks,
+    this.heartRateSamples = const [],
     required this.completed,
     this.name = '',
     this.note = '',
@@ -59,6 +61,18 @@ class SpinningSessionHistoryEntry {
       }
     }
 
+    final pulseSamples = <SpinningHeartRateSample>[];
+    if (json['heartRateSamples'] case final List samples) {
+      for (final item in samples) {
+        if (item is Map) {
+          final sample = SpinningHeartRateSample.fromJson(
+            Map<String, dynamic>.from(item),
+          );
+          if (sample != null) pulseSamples.add(sample);
+        }
+      }
+    }
+
     return SpinningSessionHistoryEntry(
       id: json['id']?.toString() ?? '',
       startedAt:
@@ -75,6 +89,7 @@ class SpinningSessionHistoryEntry {
       aboveTargetSeconds: (json['aboveTargetSeconds'] as num?)?.toInt(),
       targetMeasuredSeconds: (json['targetMeasuredSeconds'] as num?)?.toInt(),
       tracks: tracks,
+      heartRateSamples: pulseSamples,
       completed: json['completed'] == true,
       name: json['name']?.toString() ?? '',
       note: json['note']?.toString() ?? '',
@@ -95,9 +110,37 @@ class SpinningSessionHistoryEntry {
             entry.key.toString(): entry.value,
         },
         'tracks': tracks.map((track) => track.toJson()).toList(growable: false),
+        'heartRateSamples': heartRateSamples
+            .map((sample) => sample.toJson()).toList(growable: false),
         'completed': completed,
         'name': name,
         'note': note,
+      };
+}
+
+/// Real sensor reading sampled during playback, never inferred from music.
+class SpinningHeartRateSample {
+  final int secondsFromStart;
+  final int bpm;
+
+  const SpinningHeartRateSample({
+    required this.secondsFromStart,
+    required this.bpm,
+  });
+
+  static SpinningHeartRateSample? fromJson(Map<String, dynamic> json) {
+    final seconds = (json['secondsFromStart'] as num?)?.toInt();
+    final bpm = (json['bpm'] as num?)?.toInt();
+    if (seconds == null || seconds < 0 ||
+        bpm == null || bpm <= 0 || bpm >= 255) {
+      return null;
+    }
+    return SpinningHeartRateSample(secondsFromStart: seconds, bpm: bpm);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'secondsFromStart': secondsFromStart,
+        'bpm': bpm,
       };
 }
 
@@ -192,6 +235,7 @@ class SpinningSessionHistoryService {
             aboveTargetSeconds: entry.aboveTargetSeconds,
             targetMeasuredSeconds: entry.targetMeasuredSeconds,
             tracks: entry.tracks,
+            heartRateSamples: entry.heartRateSamples,
             completed: entry.completed,
             name: name.trim(),
             note: note.trim(),
