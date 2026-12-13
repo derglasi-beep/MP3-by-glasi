@@ -1913,6 +1913,18 @@ class _SpinningScreenState extends State<SpinningScreen> {
         phase: List<Track>.from(manualPhaseTracks[phase] ?? const <Track>[]),
     };
 
+    void applyWorkingSelection() {
+      if (!mounted) return;
+      setState(() {
+        for (final phase in SpinningPhase.values) {
+          manualPhaseTracks[phase]!
+            ..clear()
+            ..addAll(working[phase]!);
+        }
+        _setPlan(null);
+      });
+    }
+
     final accepted = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -2062,9 +2074,16 @@ class _SpinningScreenState extends State<SpinningScreen> {
                 onPressed: () => Navigator.pop(dialogContext, false),
                 child: const Text('Abbrechen'),
               ),
+              TextButton(
+                onPressed: () {
+                  applyWorkingSelection();
+                  setDialogState(() {});
+                },
+                child: const Text('Übernehmen'),
+              ),
               FilledButton(
                 onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Übernehmen'),
+                child: const Text('Fertig'),
               ),
             ],
           );
@@ -2072,16 +2091,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
       ),
     );
 
-    if (accepted != true || !mounted) return;
-
-    setState(() {
-      for (final phase in SpinningPhase.values) {
-        manualPhaseTracks[phase]!
-          ..clear()
-          ..addAll(working[phase]!);
-      }
-      _setPlan(null);
-    });
+    if (accepted == true) applyWorkingSelection();
   }
 
   void _replacePlanTracks(List<Track> nextTracks) {
