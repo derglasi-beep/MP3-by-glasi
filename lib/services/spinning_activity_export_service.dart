@@ -131,7 +131,8 @@ class SpinningActivityExportService {
       (num: 3, size: 4, type: 140), // local export serial (uint32z)
       (num: 4, size: 4, type: 134), // creation time
     ]);
-    data(0, [u8(4), u16(255), u16(1), u32(1), u32(start)]);
+    // Distinct per workout, avoiding duplicate file identity on import.
+    data(0, [u8(4), u16(255), u16(1), u32(start == 0 ? 1 : start), u32(start)]);
 
     // 21 event: timer start
     definition(1, 21, [
