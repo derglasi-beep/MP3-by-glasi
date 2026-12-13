@@ -58,6 +58,7 @@ class SpinningSessionController {
   int _aboveTargetSeconds = 0;
   int _targetMeasuredSeconds = 0;
   int _heartRateSamples = 0;
+  final List<SpinningHeartRateSample> _pulseTimeline = [];
   int _heartRateTotal = 0;
   int? _heartRateMax;
   late final bool _previousShuffle;
@@ -131,6 +132,19 @@ class SpinningSessionController {
 
       _heartRateSamples++;
       _heartRateTotal += bpm;
+      // Preserve actual sensor readings at most every 5 seconds to keep
+      // historical FIT/TCX exports useful without unbounded data growth.
+      final sampleSeconds = elapsed.inSeconds;
+      if (bpm < 255 &&
+          (_pulseTimeline.isEmpty ||
+              sampleSeconds - _pulseTimeline.last.secondsFromStart >= 5)) {
+        _pulseTimeline.add(
+          SpinningHeartRateSample(
+            secondsFromStart: sampleSeconds,
+            bpm: bpm,
+          ),
+        );
+      }
       if (_heartRateMax == null || bpm > _heartRateMax!) {
         _heartRateMax = bpm;
       }
@@ -510,6 +524,7 @@ class SpinningSessionController {
             zone: _zoneSeconds[zone] ?? 0,
         },
         tracks: tracks,
+        heartRateSamples: List.unmodifiable(_pulseTimeline),
         completed: wasCompleted,
       ),
     );
