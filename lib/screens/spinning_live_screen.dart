@@ -214,7 +214,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                                 trailing: track.bpm == null
                                     ? null
                                     : Text(
-                                        '${_displayBpm(track.bpm!).round()} BPM',
+                                        '${track.bpm!.round()} BPM',
                                       ),
                                 onTap: () => Navigator.pop(
                                   dialogContext,
@@ -664,11 +664,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     }
     return '$min–$max % HFmax';
   }
-
-  // For a song, use the actual beat when it is slow enough to pedal to.
-  // High-BPM songs can be ridden half-time; never halve a 91 BPM song.
-  double _displayBpm(double bpm) =>
-      widget.sprintMode || bpm < 120 ? bpm : bpm / 2;
 
   String _clock(Duration value) {
     final totalSeconds = value.inSeconds < 0 ? 0 : value.inSeconds;
@@ -1160,7 +1155,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                     trailing: currentTrack?.bpm == null
                         ? null
                         : Text(
-                            '${_displayBpm(currentTrack!.bpm!).round()} BPM',
+                            '${currentTrack!.bpm!.round()} BPM',
                           ),
                   ),
                 ),
