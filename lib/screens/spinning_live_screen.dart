@@ -665,7 +665,10 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     return '$min–$max % HFmax';
   }
 
-  double _displayBpm(double bpm) => widget.sprintMode ? bpm : bpm / 2;
+  // For a song, use the actual beat when it is slow enough to pedal to.
+  // High-BPM songs can be ridden half-time; never halve a 91 BPM song.
+  double _displayBpm(double bpm) =>
+      widget.sprintMode || bpm < 120 ? bpm : bpm / 2;
 
   String _clock(Duration value) {
     final totalSeconds = value.inSeconds < 0 ? 0 : value.inSeconds;
@@ -846,7 +849,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                             Expanded(
                               child: _LiveValue(
                                 icon: Icons.speed,
-                                label: 'Song-Rhythmus',
+                                label: 'Trittfrequenz',
                                 value: songRhythmRpm == null
                                     ? '—'
                                     : '$songRhythmRpm U/min',
@@ -866,8 +869,8 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         Text(
                           'Geplantes Phasenziel: '
                           '${phaseTargetRpm == null ? '—' : '$phaseTargetRpm U/min'}'
-                          ' · Song-Rhythmus ist eine Orientierung,'
-                          ' keine gemessene Trittfrequenz.',
+                          ' · Aus dem Musiktempo abgeleitete Empfehlung,'
+                          ' nicht gemessen.',
                           style: Theme.of(context).textTheme.bodySmall,
                           textAlign: TextAlign.center,
                         ),
