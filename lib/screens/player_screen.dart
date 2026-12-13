@@ -2475,9 +2475,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
     return Scaffold(
     appBar: AppBar(
+      titleSpacing: compactToolbar ? 8 : NavigationToolbar.kMiddleSpacing,
       title: Text(
         _showLibrary ? 'Bibliothek' : 'MP3 by Glasi',
         overflow: TextOverflow.ellipsis,
+        maxLines: 1,
+        style: compactToolbar
+            ? Theme.of(context).textTheme.titleLarge
+            : null,
       ),
       actions: [
         IconButton(
@@ -2487,11 +2492,32 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           },
           icon: Icon(_showLibrary ? Icons.play_circle_outline : Icons.library_music),
           tooltip: _showLibrary ? 'Aktueller Titel' : 'Bibliothek',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
         ),
-        if (!compactToolbar) ...[
-          IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
-          IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
-        ],
+        IconButton(
+          onPressed: _openQueue,
+          icon: const Icon(Icons.queue_music),
+          tooltip: 'Queue',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
+        ),
+        IconButton(
+          onPressed: _openPlaylists,
+          icon: const Icon(Icons.playlist_play),
+          tooltip: 'Playlists',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
+        ),
         IconButton(
           onPressed: _openSpinning,
           icon: Icon(
@@ -2503,30 +2529,33 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           tooltip: _spinningSession == null
               ? 'Spinning DJ'
               : 'Laufende Session fortsetzen',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
         ),
-        if (!compactToolbar) ...[
-          IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
-          IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
-        ],
+        // The library already exposes an add-files button below the search
+        // field. Keep it in the tablet toolbar without crowding small phones.
+        if (!compactToolbar)
+          IconButton(
+            onPressed: addFiles,
+            icon: const Icon(Icons.library_music),
+            tooltip: 'Dateien hinzufügen',
+          ),
+        IconButton(
+          onPressed: addFolder,
+          icon: const Icon(Icons.folder_open),
+          tooltip: Platform.isAndroid
+              ? 'Smartphone-Musik scannen'
+              : 'Ordner scannen',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
+        ),
       ],
-      // On phones show ALL actions, on tablets retain the established single row.
-      bottom: compactToolbar
-          ? PreferredSize(
-              preferredSize: const Size.fromHeight(48),
-              child: SizedBox(
-                height: 48,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
-                    IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
-                    IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
-                    IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
-                  ],
-                ),
-              ),
-            )
-          : null,
     ),
     body: _showLibrary ? Column(children: [
       Padding(
