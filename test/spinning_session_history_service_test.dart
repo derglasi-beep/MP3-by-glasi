@@ -38,6 +38,16 @@ void main() {
     expect(entries.first.id, '3');
   });
 
+  test('opening history during a save sees the completed write', () async {
+    final writer = SpinningSessionHistoryService();
+    final reader = SpinningSessionHistoryService();
+    final save = writer.add(session(7));
+    final loaded = reader.load();
+    await save;
+    final entries = await loaded;
+    expect(entries.map((entry) => entry.id).toList(), ['7']);
+  });
+
   test('editing a note while adding a session preserves both writes', () async {
     final first = SpinningSessionHistoryService();
     final second = SpinningSessionHistoryService();
