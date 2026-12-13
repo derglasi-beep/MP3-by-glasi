@@ -87,6 +87,52 @@ void main() {
     expect(definitions, containsAllInOrder([0, 21, 20, 19, 18, 34]));
   });
 
+  test('real pulse samples appear in FIT and TCX exports', () {
+    final recorded = SpinningSessionHistoryEntry(
+      id: 'samples',
+      startedAt: entry.startedAt,
+      durationSeconds: 30,
+      averageHeartRate: 135,
+      maxHeartRate: 155,
+      configuredMaxHeartRate: 185,
+      zoneSeconds: const {},
+      tracks: const [],
+      completed: true,
+      heartRateSamples: const [
+        SpinningHeartRateSample(secondsFromStart: 5, bpm: 132),
+        SpinningHeartRateSample(secondsFromStart: 10, bpm: 140),
+      ],
+    );
+    final tcx = exporter.tcx(recorded);
+    expect('<Trackpoint>'.allMatches(tcx).length, 2);
+    expect(tcx, contains('<HeartRateBpm><Value>132</Value>'));
+    final fit = exporter.fit(recorded);
+    expect(ascii.decode(fit.sublist(8, 12)), '.FIT');
+    expect(read16(fit, fit.length - 2),
+        crc(fit.sublist(0, fit.length - 2)));
+  });
+
+  test('history serialization keeps genuine pulse samples', () {
+    final source = SpinningSessionHistoryEntry(
+      id: 'samples',
+      startedAt: entry.startedAt,
+      durationSeconds: 100,
+      averageHeartRate: 135,
+      maxHeartRate: 155,
+      configuredMaxHeartRate: 185,
+      zoneSeconds: const {},
+      tracks: const [],
+      completed: true,
+      heartRateSamples: const [
+        SpinningHeartRateSample(secondsFromStart: 10, bpm: 137),
+      ],
+    );
+    final loaded = SpinningSessionHistoryEntry.fromJson(source.toJson());
+    expect(loaded.heartRateSamples.length, 1);
+    expect(loaded.heartRateSamples.first.secondsFromStart, 10);
+    expect(loaded.heartRateSamples.first.bpm, 137);
+  });
+
   test('missing heart-rate data is never synthesized', () {
     final noHr = SpinningSessionHistoryEntry(
       id: 'no-hr',
