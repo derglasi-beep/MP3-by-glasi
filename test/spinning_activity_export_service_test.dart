@@ -175,6 +175,48 @@ void main() {
     }
   });
 
+  test('FIT exports stored HR-zone duration and boundaries', () {
+    final file = exporter.fit(entry);
+    final messages = decodeFit(file);
+    final zone = messages.singleWhere((message) => message.global == 216);
+    expect(zone.fields[0], 18); // referenced FIT session message
+    expect(zone.fields[1], 0); // first session
+    // Decode raw zone array by finding its definition (24-byte field).
+    final zoneDefinition = file.indexOf(0x46, 14); // local message 6
+    expect(zoneDefinition, greaterThan(0));
+    expect(read16(file, zoneDefinition + 3), 216);
+    final count = file[zoneDefinition + 5];
+    expect(count, 4);
+    final dataStart = zoneDefinition + 6 + count * 3;
+    expect(file[dataStart], 6);
+    final zoneTimes = <int>[
+      for (var index = 0; index < 6; index++)
+        read32(file, dataStart + 1 + 4 + 4 * index),
+    ];
+    expect(zoneTimes, [0, 100000, 1000000, 700000, 0, 0]);
+    final boundaries = file.sublist(dataStart + 1 + 4 + 24,
+        dataStart + 1 + 4 + 24 + 5);
+    expect(boundaries, [111, 130, 148, 167, 254]);
+    expect(read16(file, file.length - 2),
+        crc(file.sublist(0, file.length - 2)));
+  });
+
+  test('FIT omits zone boundaries when HFmax is unknown', () {
+    final missingMax = SpinningSessionHistoryEntry(
+      id: 'legacy',
+      startedAt: entry.startedAt,
+      durationSeconds: 100,
+      averageHeartRate: 123,
+      maxHeartRate: 155,
+      configuredMaxHeartRate: null,
+      zoneSeconds: const {1: 20, 2: 40},
+      tracks: const [],
+      completed: true,
+    );
+    expect(decodeFit(exporter.fit(missingMax))
+        .where((message) => message.global == 216), isEmpty);
+  });
+
   test('real pulse samples appear in FIT and TCX exports', () {
     final recorded = SpinningSessionHistoryEntry(
       id: 'samples',
