@@ -523,16 +523,12 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     final custom = _customSegmentAt(phase.start);
     final range = _heartRateRange(phase.phase, custom?.segment);
     final track = widget.player.currentTrack;
-    final override = widget.session.maxPercentForTrack(track);
-    // A song-specific override may lower, but never raise, the active
-    // phase's heart-rate limit (especially in Aufbau and Erholung).
-    final trackCeiling = override == null || override > range.max
-        ? range.max
-        : override;
-    final manual = widget.session.manualHeartRateTargetPercent;
-    final ceiling = manual == null || manual > trackCeiling
-        ? trackCeiling
-        : manual;
+    final effective = SpinningPlaylistService.effectiveHeartRateRange(
+      phaseRange: range,
+      trackMaxPercent: widget.session.maxPercentForTrack(track),
+      manualMaxPercent: widget.session.manualHeartRateTargetPercent,
+    );
+    final ceiling = effective.max;
     final key = '${track?.id ?? ''}|${phase.start.inMilliseconds}|${ceiling}';
     if (_pulseTargetKey != key) {
       _pulseTargetKey = key;
@@ -665,26 +661,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     };
   }
 
-  String _standardHeartRate(SpinningPhase phase) {
-    final range = _heartRateRange(phase, null);
-    if (phase == SpinningPhase.cooldown) {
-      return '${range.max}→${range.min} % HFmax';
-    }
-    return '${range.min}–${range.max} % HFmax';
-  }
-
-
-  String _customHeartRate(CustomBpmSegment segment) {
-    final min = segment.minHeartRatePercent;
-    final max = segment.maxHeartRatePercent;
-    if (min == null || max == null) return 'keine HF-Vorgabe';
-
-    if (segment.phase == SpinningPhase.cooldown) {
-      return '$max→$min % HFmax';
-    }
-    return '$min–$max % HFmax';
-  }
-
   String _clock(Duration value) {
     final totalSeconds = value.inSeconds < 0 ? 0 : value.inSeconds;
     final minutes = totalSeconds ~/ 60;
@@ -733,14 +709,15 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                 : (songPosition.inMilliseconds /
                         songDuration!.inMilliseconds)
                     .clamp(0.0, 1.0);
-            final songMax = widget.session.maxPercentForTrack(currentTrack);
-            final hfText = _liveManualHeartRatePercent != null
-                ? 'Manuell: $_liveManualHeartRatePercent % HFmax'
-                : songMax == null
-                    ? (custom == null
-                        ? _standardHeartRate(currentPhase)
-                        : _customHeartRate(custom.segment))
-                    : 'Max $songMax % HFmax (Titel)';
+            final effectiveHeartRate =
+                SpinningPlaylistService.effectiveHeartRateRange(
+              phaseRange: _heartRateRange(currentPhase, custom?.segment),
+              trackMaxPercent: widget.session.maxPercentForTrack(currentTrack),
+              manualMaxPercent: widget.session.manualHeartRateTargetPercent,
+            );
+            final hfText = effectiveHeartRate.min == effectiveHeartRate.max
+                ? 'Max ${effectiveHeartRate.max} % HFmax'
+                : '${effectiveHeartRate.min}–${effectiveHeartRate.max} % HFmax';
             final phaseTitle = phaseWindow.label;
             // The song's beat can be pedalled at half time when its
             // analyzed music BPM is high. This is a rhythm suggestion,
@@ -936,24 +913,13 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         now.difference(measuredAt) <=
                             const Duration(seconds: 4);
                     final liveBpm = freshPulse ? sensorState.bpm : null;
-                    final phaseTarget =
-                        _heartRateRange(currentPhase, custom?.segment);
-                    final trackLimit =
-                        widget.session.maxPercentForTrack(currentTrack);
-                    final trackCeiling = trackLimit == null ||
-                            trackLimit > phaseTarget.max
-                        ? phaseTarget.max
-                        : trackLimit;
-                    final manual = widget.session.manualHeartRateTargetPercent;
-                    final effectiveLimit = manual == null ||
-                            manual > trackCeiling
-                        ? trackCeiling
-                        : manual;
-                    final targetPercent = (
-                      min: phaseTarget.min > effectiveLimit
-                          ? effectiveLimit
-                          : phaseTarget.min,
-                      max: effectiveLimit,
+                    final targetPercent =
+                        SpinningPlaylistService.effectiveHeartRateRange(
+                      phaseRange: _heartRateRange(currentPhase, custom?.segment),
+                      trackMaxPercent:
+                          widget.session.maxPercentForTrack(currentTrack),
+                      manualMaxPercent:
+                          widget.session.manualHeartRateTargetPercent,
                     );
                     final connected =
                         sensorState.status == HeartRateSensorStatus.connected;
