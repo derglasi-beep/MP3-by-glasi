@@ -8,6 +8,38 @@ import 'spinning_session_history_service.dart';
 class SpinningActivityExportService {
   static const _fitEpochUnixSeconds = 631065600; // 1989-12-31 00:00 UTC
 
+  /// Semicolon-delimited measured pulse timeline for spreadsheets.
+  /// Only the actual BLE samples are listed; missing sensor intervals are
+  /// not interpolated into made-up values.
+  String pulseTimelineCsv(SpinningSessionHistoryEntry entry) {
+    final samples = entry.heartRateSamples
+        .where((sample) =>
+            sample.secondsFromStart >= 0 &&
+            sample.secondsFromStart <= entry.durationSeconds &&
+            sample.bpm > 0 &&
+            sample.bpm < 255)
+        .toList()
+      ..sort((a, b) => a.secondsFromStart.compareTo(b.secondsFromStart));
+    final output = StringBuffer(
+      'Trainingssekunde;Trainingszeit;Puls bpm;Puls % HFmax',
+    );
+    final maxHr = entry.configuredMaxHeartRate;
+    for (final sample in samples) {
+      final seconds = sample.secondsFromStart;
+      final hours = seconds ~/ 3600;
+      final minutes = (seconds % 3600) ~/ 60;
+      final remainder = seconds % 60;
+      final clock = '${hours.toString().padLeft(2, '0')}:'
+          '${minutes.toString().padLeft(2, '0')}:'
+          '${remainder.toString().padLeft(2, '0')}';
+      final percent = maxHr != null && maxHr > 0
+          ? (sample.bpm * 100 / maxHr).round().toString()
+          : '';
+      output.write('\\r\\n$seconds;$clock;${sample.bpm};$percent');
+    }
+    return output.toString();
+  }
+
   String tcx(SpinningSessionHistoryEntry entry) {
     final start = entry.startedAt.toUtc();
     final duration = entry.durationSeconds < 0 ? 0 : entry.durationSeconds;
