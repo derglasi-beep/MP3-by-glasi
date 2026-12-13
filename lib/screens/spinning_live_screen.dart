@@ -838,35 +838,39 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(18),
-                    child: Row(
+                    child: Column(
                       children: [
-                        Expanded(
-                          child: _LiveValue(
-                            icon: Icons.speed,
-                            label: 'Song-Rhythmus',
-                            value: songRhythmRpm == null
-                                ? '—'
-                                : '$songRhythmRpm U/min',
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _LiveValue(
+                                icon: Icons.speed,
+                                label: 'Song-Rhythmus',
+                                value: songRhythmRpm == null
+                                    ? '—'
+                                    : '$songRhythmRpm U/min',
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _LiveValue(
+                                icon: Icons.favorite_outline,
+                                label: 'HF-Ziel',
+                                value: hfText,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _LiveValue(
-                            icon: Icons.favorite_outline,
-                            label: 'HF-Ziel',
-                            value: hfText,
-                          ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Geplantes Phasenziel: '
+                          '${phaseTargetRpm == null ? '—' : '$phaseTargetRpm U/min'}'
+                          ' · Song-Rhythmus ist eine Orientierung,'
+                          ' keine gemessene Trittfrequenz.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                          textAlign: TextAlign.center,
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'Geplantes Phasenziel: '
-                      '${phaseTargetRpm == null ? '—' : '$phaseTargetRpm U/min'}'
-                      ' · Song-Rhythmus ist eine Orientierung,'
-                      ' keine gemessene Trittfrequenz.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                      textAlign: TextAlign.center,
                     ),
                   ),
                 ),
