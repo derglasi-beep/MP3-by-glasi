@@ -25,6 +25,57 @@ void main() {
         completed: true,
       );
 
+  test('new history uses compact pulse arrays and restores every sample', () async {
+    final service = SpinningSessionHistoryService();
+    await service.add(session(9));
+    final prefs = await SharedPreferences.getInstance();
+    final history = jsonDecode(prefs.getString('spinning_session_history_v1')!)
+        as List<dynamic>;
+    final stored = (history.single as Map<String, dynamic>)['heartRateSamples'];
+    expect(stored, [[5, 115], [10, 120]]);
+    final loaded = (await service.load()).single;
+    expect(loaded.heartRateSamples.length, 2);
+    expect(loaded.heartRateSamples.first.secondsFromStart, 5);
+    expect(loaded.heartRateSamples.last.bpm, 120);
+  });
+
+  test('legacy named pulse samples and mixed-format snapshots still load', () {
+    final raw = session(1).toJson();
+    raw['heartRateSamples'] = [
+      {'secondsFromStart': 5, 'bpm': 115},
+      [10, 120],
+      [20, 260], // invalid bpm must not enter the real HR timeline
+      [-1, 125],
+      [30],
+      {'secondsFromStart': 35, 'bpm': 135},
+    ];
+    final restored = SpinningSessionHistoryEntry.fromJson(raw);
+    expect(restored.heartRateSamples.map((s) => s.secondsFromStart).toList(),
+        [5, 10, 35]);
+    expect(restored.heartRateSamples.map((s) => s.bpm).toList(),
+        [115, 120, 135]);
+  });
+
+  test('long pulse timeline has much smaller JSON than legacy records', () {
+    final samples = [
+      for (var index = 0; index < 720; index++)
+        SpinningHeartRateSample(secondsFromStart: index * 5, bpm: 120),
+    ];
+    final compact = session(1).toJson()
+      ..['heartRateSamples'] = [
+        for (final sample in samples) [sample.secondsFromStart, sample.bpm],
+      ];
+    final legacy = session(1).toJson()
+      ..['heartRateSamples'] = [
+        for (final sample in samples) sample.toJson(),
+      ];
+    expect(jsonEncode(compact).length, lessThan(jsonEncode(legacy).length ~/ 2));
+    expect(
+      SpinningSessionHistoryEntry.fromJson(compact).heartRateSamples.length,
+      720,
+    );
+  });
+
   test('concurrent saves from separate instances retain every session', () async {
     final first = SpinningSessionHistoryService();
     final second = SpinningSessionHistoryService();
