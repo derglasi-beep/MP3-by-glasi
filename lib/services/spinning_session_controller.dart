@@ -173,7 +173,9 @@ class SpinningSessionController {
       }
 
       if (state.playing) {
-        if (_runningSince == null && elapsed < plan.duration) {
+        // Song-controlled sessions may run past the planned duration.
+        // Pausing and resuming must not permanently freeze that elapsed time.
+        if (_runningSince == null) {
           _runningSince = DateTime.now();
         }
       } else {
