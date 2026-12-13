@@ -516,17 +516,9 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
       return;
     }
 
-    final elapsed = _sessionElapsed;
-    final phase = _phaseWindowAt(elapsed);
-    final custom = _customSegmentAt(phase.start);
-    final range = _heartRateRange(phase.phase, custom?.segment);
+    final phase = _phaseWindowAt(_sessionElapsed);
     final track = widget.player.currentTrack;
-    final effective = SpinningPlaylistService.effectiveHeartRateRange(
-      phaseRange: range,
-      trackMaxPercent: widget.session.maxPercentForTrack(track),
-      manualMaxPercent: widget.session.manualHeartRateTargetPercent,
-    );
-    final ceiling = effective.max;
+    final ceiling = widget.session.currentEffectiveHeartRateRange.max;
     final key = '${track?.id ?? ''}|${phase.start.inMilliseconds}|${ceiling}';
     if (_pulseTargetKey != key) {
       _pulseTargetKey = key;
@@ -708,11 +700,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         songDuration!.inMilliseconds)
                     .clamp(0.0, 1.0);
             final effectiveHeartRate =
-                SpinningPlaylistService.effectiveHeartRateRange(
-              phaseRange: _heartRateRange(currentPhase, custom?.segment),
-              trackMaxPercent: widget.session.maxPercentForTrack(currentTrack),
-              manualMaxPercent: widget.session.manualHeartRateTargetPercent,
-            );
+                widget.session.currentEffectiveHeartRateRange;
             final hfText = effectiveHeartRate.min == effectiveHeartRate.max
                 ? 'Max ${effectiveHeartRate.max} % HFmax'
                 : '${effectiveHeartRate.min}–${effectiveHeartRate.max} % HFmax';
@@ -870,6 +858,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         final chart = _SessionHeartRateMiniChart(
                           session: widget.session,
                           elapsed: elapsed,
+                          activeTarget: effectiveHeartRate,
                         );
                         if (compact) {
                           return Column(
@@ -912,13 +901,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                             const Duration(seconds: 4);
                     final liveBpm = freshPulse ? sensorState.bpm : null;
                     final targetPercent =
-                        SpinningPlaylistService.effectiveHeartRateRange(
-                      phaseRange: _heartRateRange(currentPhase, custom?.segment),
-                      trackMaxPercent:
-                          widget.session.maxPercentForTrack(currentTrack),
-                      manualMaxPercent:
-                          widget.session.manualHeartRateTargetPercent,
-                    );
+                        widget.session.currentEffectiveHeartRateRange;
                     final connected =
                         sensorState.status == HeartRateSensorStatus.connected;
                     final connecting =
@@ -1533,10 +1516,12 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
 class _SessionHeartRateMiniChart extends StatelessWidget {
   final SpinningSessionController session;
   final Duration elapsed;
+  final ({int min, int max}) activeTarget;
 
   const _SessionHeartRateMiniChart({
     required this.session,
     required this.elapsed,
+    required this.activeTarget,
   });
 
   @override
@@ -1614,6 +1599,7 @@ class _SessionHeartRateMiniChart extends StatelessWidget {
                   ranges: ranges,
                   duration: session.plan.duration,
                   elapsed: elapsed,
+                  activeTarget: activeTarget,
                   livePercent: livePercent,
                   plannedColor: colors.primary,
                   bandColor: colors.primary.withValues(alpha: .14),
@@ -1654,6 +1640,7 @@ class _SessionHeartRateMiniPainter extends CustomPainter {
   final List<({Duration start, Duration end, int min, int max})> ranges;
   final Duration duration;
   final Duration elapsed;
+  final ({int min, int max}) activeTarget;
   final double? livePercent;
   final Color plannedColor;
   final Color bandColor;
@@ -1665,6 +1652,7 @@ class _SessionHeartRateMiniPainter extends CustomPainter {
     required this.ranges,
     required this.duration,
     required this.elapsed,
+    required this.activeTarget,
     required this.livePercent,
     required this.plannedColor,
     required this.bandColor,
@@ -1722,11 +1710,9 @@ class _SessionHeartRateMiniPainter extends CustomPainter {
     }
 
     final currentX = x(elapsed);
-    final currentRange = ranges.lastWhere(
-      (range) => elapsed < range.end,
-      orElse: () => ranges.last,
-    );
-    final targetY = y((currentRange.min + currentRange.max) / 2);
+    // Follow the *active* song phase, which can run longer than the
+    // scheduled block; the background band still shows the original plan.
+    final targetY = y((activeTarget.min + activeTarget.max) / 2);
     canvas.drawLine(
       Offset(currentX, inset),
       Offset(currentX, size.height - inset),
