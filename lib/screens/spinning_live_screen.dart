@@ -178,7 +178,9 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                   ),
                   const SizedBox(height: 10),
                   TextField(
-                    autofocus: true,
+                    // Show the available songs first; open the keyboard only
+                    // when the user explicitly taps the search field.
+                    autofocus: false,
                     onChanged: (value) =>
                         setDialogState(() => searchText = value),
                     decoration: const InputDecoration(
