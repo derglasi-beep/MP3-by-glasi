@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../services/spinning_activity_export_service.dart';
 import '../services/spinning_session_history_service.dart';
+import '../widgets/spinning_history_heart_rate_chart.dart';
 
 class SpinningHistoryScreen extends StatefulWidget {
   const SpinningHistoryScreen({super.key});
@@ -129,8 +131,6 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ['HF-Ziel ausgewertet', entry.targetMeasuredSeconds == null ? null : _duration(entry.targetMeasuredSeconds!)],
       [
         'HF Abdeckung %',
-        'Über HF-Ziel',
-        'HF-Ziel ausgewertet',
         entry.durationSeconds <= 0
             ? 0
             : (totalZoneSeconds / entry.durationSeconds * 100)
@@ -154,6 +154,18 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ['Titel', 'Interpret'],
       for (final track in entry.tracks) [track.title, track.artist],
     ];
+    // Detailed readings are available in the same CSV after the summary;
+    // a legacy session explicitly shows that no pulse timeline exists.
+    final timeline = SpinningActivityExportService().pulseTimelineCsv(entry);
+    rows.add([]);
+    if (entry.heartRateSamples.isEmpty) {
+      rows.add(['Pulsverlauf', 'Keine zeitlichen Pulsmesswerte gespeichert']);
+    } else {
+      rows.add(['Pulsverlauf · echte HF-Sensordaten']);
+      for (final line in timeline.split('\r\n')) {
+        rows.add(line.split(';'));
+      }
+    }
 
     return rows
         .map((row) => row.map(_csvCell).join(';'))
@@ -163,6 +175,56 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
   Future<void> _exportSession(
     SpinningSessionHistoryEntry entry,
   ) async {
+    final pulseCount = entry.heartRateSamples.length;
+    final zoneSeconds = entry.zoneSeconds.values
+        .fold<int>(0, (total, seconds) => total + seconds);
+    final detailText = pulseCount > 0
+        ? '$pulseCount echte Pulsmesspunkte'
+            '${zoneSeconds > 0 ? ' · HF-Zonen erfasst' : ''}'
+        : zoneSeconds > 0
+            ? 'HF-Zonen und Durchschnitt, kein historischer Pulsverlauf'
+            : 'Nur Trainingszusammenfassung ohne Pulsverlauf';
+    final format = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Trainingsdaten exportieren'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, 'fit'),
+            child: ListTile(
+              leading: const Icon(Icons.monitor_heart_outlined),
+              title: const Text('FIT · Trainingsdatei'),
+              subtitle: Text(detailText),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, 'tcx'),
+            child: const ListTile(
+              leading: Icon(Icons.route_outlined),
+              title: Text('TCX · Trainingsdatei'),
+              subtitle: Text('Aktivität mit Dauer und HF-Zusammenfassung'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, 'csv'),
+            child: const ListTile(
+              leading: Icon(Icons.table_chart_outlined),
+              title: Text('CSV · Auswertung'),
+              subtitle: Text('Zonen, Titel und Trainingsstatistik'),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 6, 20, 10),
+            child: Text(
+              'FIT/TCX enthalten die vorhandenen Trainingssummen, '
+              'keine erfundenen HF-Einzelmessungen oder GPS-Daten. '
+              'Ein Import als Aktivität hängt von der Ziel-App ab.',
+            ),
+          ),
+        ],
+      ),
+    );
+    if (format == null || !mounted) return;
     try {
       final local = entry.startedAt.toLocal();
       final date =
@@ -171,15 +233,26 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
           '${local.day.toString().padLeft(2, '0')}_'
           '${local.hour.toString().padLeft(2, '0')}-'
           '${local.minute.toString().padLeft(2, '0')}';
-      final csv = _sessionCsv(entry);
-      final encoded = utf8.encode(csv);
-      final bytes = Uint8List.fromList(<int>[0xEF, 0xBB, 0xBF, ...encoded]);
+      final exporter = SpinningActivityExportService();
+      final Uint8List bytes;
+      if (format == 'fit') {
+        bytes = exporter.fit(entry);
+      } else if (format == 'tcx') {
+        bytes = Uint8List.fromList(utf8.encode(exporter.tcx(entry)));
+      } else {
+        bytes = Uint8List.fromList([
+          0xEF,
+          0xBB,
+          0xBF,
+          ...utf8.encode(_sessionCsv(entry)),
+        ]);
+      }
 
       final path = await FilePicker.platform.saveFile(
-        dialogTitle: 'Spinning-Session exportieren',
-        fileName: 'MP3-by-Glasi-Spinning-$date.csv',
+        dialogTitle: 'Spinning-Session als ${format.toUpperCase()} exportieren',
+        fileName: 'MP3-by-Glasi-Spinning-$date.$format',
         type: FileType.custom,
-        allowedExtensions: const ['csv'],
+        allowedExtensions: [format],
         bytes: bytes,
       );
 
@@ -187,8 +260,10 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('Session wurde als CSV exportiert.'),
+          SnackBar(
+            content: Text(
+              'Session wurde als ${format.toUpperCase()} exportiert.',
+            ),
           ),
         );
     } catch (error) {
@@ -197,7 +272,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text('CSV-Export fehlgeschlagen: $error'),
+            content: Text('Trainingsexport fehlgeschlagen: $error'),
           ),
         );
     }
@@ -220,6 +295,8 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         'Max Puls % HFmax',
         'HF erfasst',
         'HF Abdeckung %',
+        'Über HF-Ziel',
+        'HF-Ziel ausgewertet',
         'Zone 1 Zeit',
         'Zone 1 %',
         'Zone 2 Zeit',
@@ -678,6 +755,12 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                       ),
                       const SizedBox(height: 14),
                     ],
+                    SpinningHistoryHeartRateChart(
+                      samples: entry.heartRateSamples,
+                      durationSeconds: entry.durationSeconds,
+                      averageHeartRate: entry.averageHeartRate,
+                    ),
+                    const SizedBox(height: 16),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
@@ -705,7 +788,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                       child: OutlinedButton.icon(
                         onPressed: () => _exportSession(entry),
                         icon: const Icon(Icons.download_outlined),
-                        label: const Text('Session als CSV exportieren'),
+                        label: const Text('Session exportieren · FIT / TCX / CSV'),
                       ),
                     ),
                     const SizedBox(height: 14),

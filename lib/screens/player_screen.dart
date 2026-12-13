@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
@@ -13,11 +14,13 @@ import '../services/online_bpm_service.dart';
 import '../services/online_artwork_service.dart';
 import '../services/bpm_fusion_service.dart';
 import '../services/heart_rate_sensor_service.dart';
+import '../services/library_duplicate_filter.dart';
 import '../services/library_service.dart';
 import '../services/music_scanner.dart';
 import '../services/settings_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
+import '../services/spinning_transfer_service.dart';
 import '../widgets/bpm_badge.dart';
 import '../widgets/glasi_visualizer.dart';
 import 'playlists_screen.dart';
@@ -57,6 +60,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   final Map<String, int> _trackIndexById = <String, int>{};
   List<Track>? _visibleCache;
   String? _visibleCacheKey;
+  // Avoid regrouping the library on unrelated player/UI updates.
+  List<Track>? _albumGroupsSource;
+  List<List<Track>>? _albumGroupsCache;
+  List<Track>? _artistGroupsSource;
+  List<List<Track>>? _artistGroupsCache;
 
   String search = '';
   final TextEditingController _searchController = TextEditingController();
@@ -82,6 +90,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   late final StreamSubscription<PlayerState> _playerStateSub;
   Track? _pendingBpmAnalysis;
   Timer? _librarySaveTimer;
+  late final Future<void> _libraryRestoreFuture;
   Timer? _backgroundUiRefreshTimer;
   Timer? _artworkMissSaveTimer;
   bool _backgroundUiDirty = false;
@@ -92,6 +101,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   final Set<String> _artworkLoads = <String>{};
   final Set<String> _artworkMisses = <String>{};
   final Set<String> _spinningTrackIds = <String>{};
+  final Map<String, Set<SpinningPhase>> _spinningPhases = {};
   SpinningPlan? _spinningPlan;
   SpinningSessionController? _spinningSession;
   final HeartRateSensorService _heartRateSensor = HeartRateSensorService();
@@ -182,25 +192,39 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (mounted) setState(() {});
   }
 
-  void _onSearchChanged(String value) {
+  void _onSearchChanged() {
     _searchDebounce?.cancel();
-    _searchDebounce = Timer(const Duration(milliseconds: 220), () {
-      if (!mounted || search == value) return;
+    _searchDebounce = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      // Apply the current text even after replacing an earlier search.
+      final currentQuery = _searchController.text;
+      if (search == currentQuery) return;
       setState(() {
-        search = value;
+        search = currentQuery;
         _invalidateVisibleCache();
       });
+      _resetLibraryScrollAfterSearch();
+    });
+  }
+
+  void _resetLibraryScrollAfterSearch() {
+    // An old scroll offset can hide all results of the next search.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_libraryScrollController.hasClients) return;
+      _libraryScrollController.jumpTo(0);
     });
   }
 
   void _clearSearch() {
     _searchDebounce?.cancel();
     _searchController.clear();
-    if (search.isEmpty) return;
-    setState(() {
-      search = '';
-      _invalidateVisibleCache();
-    });
+    if (search.isNotEmpty) {
+      setState(() {
+        search = '';
+        _invalidateVisibleCache();
+      });
+    }
+    _resetLibraryScrollAfterSearch();
   }
 
   void _finishLibraryFastJump() {
@@ -245,11 +269,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _jumpOrAnimateLibraryTo(0);
   }
 
-  void _scrollToCurrentTrack(List<Track> visibleTracks) {
+  void _scrollToCurrentTrack(
+    List<Track> visibleTracks, {
+    List<List<Track>>? groups,
+  }) {
     final current = widget.player.currentTrack;
     if (current == null || !_libraryScrollController.hasClients) return;
 
-    final index = visibleTracks.indexWhere((track) => track.id == current.id);
+    final index = groups == null
+        ? visibleTracks.indexWhere((track) => track.id == current.id)
+        : groups.indexWhere((group) =>
+            group.any((track) => track.id == current.id));
     if (index < 0) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -264,7 +294,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       return;
     }
 
-    const tileExtent = 72.0;
+    final tileExtent = groups == null ? 72.0 : 80.0;
     final position = _libraryScrollController.position;
     final centeredTarget =
         (index * tileExtent) - ((position.viewportDimension - tileExtent) / 2);
@@ -281,9 +311,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       );
   }
 
+  void _invalidateGroupCaches() {
+    _albumGroupsSource = null;
+    _albumGroupsCache = null;
+    _artistGroupsSource = null;
+    _artistGroupsCache = null;
+  }
+
   void _invalidateVisibleCache() {
     _visibleCache = null;
     _visibleCacheKey = null;
+    _invalidateGroupCaches();
   }
 
   int _trackIndex(String id) => _trackIndexById[id] ?? -1;
@@ -348,6 +386,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
       final cleared = track.copyWith(clearArtwork: true);
       tracks[index] = cleared;
+      _invalidateGroupCaches();
 
       if (_visibleCache != null) {
         final visibleIndex =
@@ -395,6 +434,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
       final updated = tracks[freshIndex].copyWith(artwork: artwork);
       tracks[freshIndex] = updated;
+      _invalidateGroupCaches();
       _touchArtworkInMemory(current.id);
 
       if (_visibleCache != null) {
@@ -431,10 +471,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this);
     var searchWasEmpty = true;
     _searchController.addListener(() {
+      if (!mounted) return;
       final isEmpty = _searchController.text.isEmpty;
-      if (!mounted || isEmpty == searchWasEmpty) return;
-      searchWasEmpty = isEmpty;
-      setState(() {});
+      if (isEmpty != searchWasEmpty) {
+        searchWasEmpty = isEmpty;
+        setState(() {});
+      }
+      // Applies to keyboard input, replacement, and subsequent searches.
+      _onSearchChanged();
     });
     _playerErrorSub = widget.player.errorStream.listen(_showPlayerError);
     _playerTrackSub = widget.player.currentTrackStream.listen(_onCurrentTrackChanged);
@@ -448,7 +492,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         unawaited(_loadArtworkInBackground());
       }
     });
-    _restoreLibrary();
+    _libraryRestoreFuture = _restoreLibrary();
   }
 
   @override
@@ -551,6 +595,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   Future<void> _restoreLibrary() async {
+    await _reloadSpinningPhases();
     final results = await Future.wait([
       library.loadTracks(),
       library.loadArtworkMisses(),
@@ -1108,6 +1153,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
       final updated = tracks[freshIndex].copyWith(artwork: artwork);
       tracks[freshIndex] = updated;
+      _invalidateGroupCaches();
       _touchArtworkInMemory(track.id);
       if (_visibleCache != null) {
         final cachedIndex =
@@ -1133,7 +1179,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       return _visibleCache!;
     }
 
-    final result = tracks.where((t) =>
+    final filtered = tracks.where((t) =>
       q.isEmpty ||
       t.title.toLowerCase().contains(q) ||
       t.artist.toLowerCase().contains(q) ||
@@ -1144,6 +1190,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       return (bpmMin == null || tempo >= bpmMin!) &&
           (bpmMax == null || tempo <= bpmMax!);
     }).toList();
+
+    // Hide only confident same-file duplicates in the library view.
+    // The full library and playlists are not modified.
+    final result = LibraryDuplicateFilter.visibleTracks(filtered);
 
     int compare(Track a, Track b) {
       switch (sortMode) {
@@ -1168,6 +1218,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   // Group the filtered library by album, keeping unrelated folders apart.
   List<List<Track>> _albumGroups(List<Track> filtered) {
+    if (identical(filtered, _albumGroupsSource) && _albumGroupsCache != null) {
+      return _albumGroupsCache!;
+    }
     final groups = <String, List<Track>>{};
     for (final track in filtered) {
       final album = track.album.trim().toLowerCase();
@@ -1186,6 +1239,38 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       final other = _text(a.first.artist).compareTo(_text(b.first.artist));
       return sortAscending ? other : -other;
     });
+    _albumGroupsSource = filtered;
+    _albumGroupsCache = result;
+    return result;
+  }
+
+  // Sorting by artist shows artist folders rather than individual songs.
+  // Keep grouping on the filtered list so library search and BPM filters
+  // apply consistently to the artist -> album -> track hierarchy.
+  List<List<Track>> _artistGroups(List<Track> filtered) {
+    if (identical(filtered, _artistGroupsSource) && _artistGroupsCache != null) {
+      return _artistGroupsCache!;
+    }
+    final groups = <String, List<Track>>{};
+    for (final track in filtered) {
+      final name = track.artist.trim().isEmpty
+          ? 'Unbekannter Interpret'
+          : track.artist.trim();
+      groups.putIfAbsent(name.toLowerCase(), () => <Track>[]).add(track);
+    }
+    final result = groups.values.toList();
+    result.sort((a, b) {
+      final aName = a.first.artist.trim().isEmpty
+          ? 'Unbekannter Interpret'
+          : a.first.artist.trim();
+      final bName = b.first.artist.trim().isEmpty
+          ? 'Unbekannter Interpret'
+          : b.first.artist.trim();
+      final order = _text(aName).compareTo(_text(bName));
+      return sortAscending ? order : -order;
+    });
+    _artistGroupsSource = filtered;
+    _artistGroupsCache = result;
     return result;
   }
 
@@ -1318,6 +1403,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Future<void> addFolder() async {
     if (Platform.isAndroid) {
       if (scanningMusic) return;
+      // Do not race a fresh MediaStore scan against persisted BPM restoration.
+      await _libraryRestoreFuture;
+      if (!mounted) return;
       setState(() {
         scanningMusic = true;
         scanDone = 0;
@@ -1407,23 +1495,34 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         _suppressAutomaticBpm = true;
       }
 
+      // Reuse cached metadata for files already in the library. Remote
+      // folders are expensive to probe repeatedly; only new paths need a
+      // fresh audio metadata read.
+      final knownTracks = <String, Track>{
+        for (final track in tracks) track.path: track,
+      };
+      final progressClock = Stopwatch()..start();
+      var lastProgressUpdateMs = -200;
+      void reportScanProgress(int done, int total) {
+        if (!mounted) return;
+        final now = progressClock.elapsedMilliseconds;
+        if (total > 0 && done < total &&
+            now - lastProgressUpdateMs < 150) {
+          return;
+        }
+        lastProgressUpdateMs = now;
+        setState(() {
+          scanDone = done;
+          scanTotal = total;
+        });
+      }
+
       final found = await scanner.scanDirectory(
         p,
         loadArtwork: !Platform.isWindows,
-        onDiscoveryProgress: (count) {
-          if (!mounted) return;
-          setState(() {
-            scanDone = count;
-            scanTotal = 0;
-          });
-        },
-        onMetadataProgress: (done, total) {
-          if (!mounted) return;
-          setState(() {
-            scanDone = done;
-            scanTotal = total;
-          });
-        },
+        knownTracks: knownTracks,
+        onDiscoveryProgress: (count) => reportScanProgress(count, 0),
+        onMetadataProgress: reportScanProgress,
       );
 
       if (found.isEmpty) {
@@ -1675,15 +1774,25 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   }
 
   Future<int> _replaceAndroidLibrary(List<Track> found) async {
-    final previous = {for (final track in tracks) track.id: track};
+    final saved = await library.loadTracks();
+    // MediaStore may change a file URI while retaining the track identity.
+    // Prefer the stable ID, then the path, so manually verified BPM survives.
+    final previousById = <String, Track>{
+      for (final track in saved) track.id: track,
+      for (final track in tracks) track.id: track,
+    };
+    final previousByPath = <String, Track>{
+      for (final track in saved) track.path: track,
+      for (final track in tracks) track.path: track,
+    };
     final liveIds = found.map((track) => track.id).toSet();
     final removedCount =
-        previous.keys.where((id) => !liveIds.contains(id)).length;
+        tracks.where((track) => !liveIds.contains(track.id)).length;
     final cache = await bpmCache.snapshot();
 
     final refreshed = <Track>[];
     for (final incoming in found) {
-      final existing = previous[incoming.id];
+      final existing = previousById[incoming.id] ?? previousByPath[incoming.path];
       final cached = cache[incoming.path];
 
       refreshed.add(
@@ -1756,7 +1865,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     for (final t in map.values) {
       final cached = cache[t.path];
       hydrated.add(
-        cached == null || t.bpmManual
+        cached == null || t.bpmManual || t.bpm != null
             ? t
             : t.copyWith(
                 bpm: cached.bpm,
@@ -2055,13 +2164,227 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     });
   }
 
+
+  Future<void> _reloadSpinningPhases() async {
+    final stored = await library.loadSpinningTrackPhases();
+    _spinningPhases
+      ..clear()
+      ..addEntries(stored.entries.map((entry) => MapEntry(
+        entry.key,
+        SpinningPhase.values.where((p) => entry.value.contains(p.name)).toSet(),
+      )));
+  }
+
+  // Other views (including the mini-player) can edit the same saved selection.
+  // Refresh both parts before writing, so stale screen state cannot undo them.
+  Future<void> _reloadSpinningSelection() async {
+    final ids = await library.loadSpinningTrackIds();
+    await _reloadSpinningPhases();
+    _spinningTrackIds
+      ..clear()
+      ..addAll(ids);
+  }
+
+  Future<void> _editSpinningPhases(Track track) async {
+    await _reloadSpinningSelection();
+    if (!mounted) return;
+    final selected = Set<SpinningPhase>.from(_spinningPhases[track.id] ?? {});
+    final result = await showDialog<Set<SpinningPhase>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: Text('Spinning-Phasen: ${track.title}'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Mehrfachauswahl. Ohne Auswahl: alle Phasen.'),
+                const SizedBox(height: 12),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final phase in SpinningPhase.values)
+                    FilterChip(
+                      label: Text(switch (phase) {
+                        SpinningPhase.warmup => 'Warm-up',
+                        SpinningPhase.build => 'Aufbau',
+                        SpinningPhase.load => 'Belastung',
+                        SpinningPhase.peak => 'Peak',
+                        SpinningPhase.recovery => 'Erholung',
+                        SpinningPhase.cooldown => 'Cool-down',
+                      }),
+                      selected: selected.contains(phase),
+                      onSelected: (value) => refresh(() {
+                        if (value) { selected.add(phase); }
+                        else { selected.remove(phase); }
+                      }),
+                    ),
+                ]),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => refresh(selected.clear),
+                child: const Text('Alle Phasen')),
+            TextButton(onPressed: () => Navigator.pop(context),
+                child: const Text('Abbrechen')),
+            FilledButton(onPressed: () => Navigator.pop(context, selected),
+                child: const Text('Speichern')),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    await _reloadSpinningSelection();
+    if (!mounted) return;
+    setState(() {
+      _spinningTrackIds.add(track.id);
+      if (result.isEmpty) { _spinningPhases.remove(track.id); }
+      else { _spinningPhases[track.id] = result; }
+    });
+    await library.saveSpinningTrackIds(_spinningTrackIds);
+    await library.saveSpinningTrackPhases({
+      for (final e in _spinningPhases.entries)
+        e.key: e.value.map((p) => p.name).toSet(),
+    });
+  }
+
   Future<void> _toggleSpinningTrack(Track track) async {
+    await _reloadSpinningSelection();
+    if (!mounted) return;
     setState(() {
       if (!_spinningTrackIds.add(track.id)) {
         _spinningTrackIds.remove(track.id);
+        _spinningPhases.remove(track.id);
       }
     });
     await library.saveSpinningTrackIds(_spinningTrackIds);
+    await library.saveSpinningTrackPhases({
+      for (final e in _spinningPhases.entries)
+        e.key: e.value.map((p) => p.name).toSet(),
+    });
+  }
+
+
+  Future<void> _exportLibraryCsv() async {
+    await _reloadSpinningPhases();
+    if (!mounted) return;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Bibliothek für Excel exportieren'),
+        content: const Text(
+          'CSV-Format: UTF-8, Trennzeichen Semikolon (;).\n\n'
+          'Falls Excel nach dem Trennzeichen fragt, bitte '
+          '„Semikolon“ auswählen.\n\n'
+          'Bearbeite die Spalten „Spinning“ und die Trainingsphasen '
+          'mit 1 (Ja) bzw. 0 (Nein). Die Spalten „ID“ und „Pfad“ '
+          'am Ende bitte nicht verändern.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('CSV speichern'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+    try {
+      final csv = SpinningTransferService().exportLibraryCsv(
+        library: tracks,
+        spinningTrackIds: _spinningTrackIds,
+        phasesByTrackId: _spinningPhases,
+      );
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Gesamte Musikbibliothek als CSV exportieren',
+        fileName: 'MP3-by-Glasi-Bibliothek.csv',
+        type: FileType.custom,
+        allowedExtensions: const ['csv'],
+        bytes: Uint8List.fromList(utf8.encode(csv)),
+      );
+      if (path == null || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${tracks.length} Bibliothekstitel als CSV exportiert.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('CSV-Export fehlgeschlagen: $error')),
+      );
+    }
+  }
+
+  Future<void> _importLibraryCsv() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['csv'],
+        withData: false,
+      );
+      final path = picked?.files.single.path;
+      if (path == null || path.isEmpty) return;
+      final csv = await File(path).readAsString();
+      final result = SpinningTransferService().importLibraryCsv(csv, tracks);
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Spinning-Auswahl aus CSV übernehmen?'),
+          content: Text(
+            '${result.matchedCount} Titel erkannt, '
+            '${result.unmatched.length} nicht zugeordnet.\n\n'
+            'Nur Spinning-Markierungen und Phasen werden aktualisiert. '
+            'Musikdateien, BPM und sonstige Titeldaten bleiben unverändert. '
+            'Nicht zugeordnete Titel behalten ihre bisherigen Einstellungen.\n\n'
+            'CSV-Trennzeichen: Semikolon (;), Zeichensatz: UTF-8.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: result.matchedCount == 0
+                  ? null : () => Navigator.pop(context, true),
+              child: const Text('Übernehmen'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      await _reloadSpinningPhases();
+      setState(() {
+        for (final entry in result.selected.entries) {
+          if (entry.value) { _spinningTrackIds.add(entry.key); }
+          else { _spinningTrackIds.remove(entry.key); }
+          final phases = result.phases[entry.key] ?? {};
+          if (entry.value && phases.isNotEmpty) {
+            _spinningPhases[entry.key] = phases;
+          } else {
+            _spinningPhases.remove(entry.key);
+          }
+        }
+        _spinningPlan = null;
+      });
+      await library.saveSpinningTrackIds(_spinningTrackIds);
+      await library.saveSpinningTrackPhases({
+        for (final entry in _spinningPhases.entries)
+          entry.key: entry.value.map((phase) => phase.name).toSet(),
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${result.matchedCount} Spinning-Einträge aus CSV übernommen.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('CSV-Import fehlgeschlagen: $error')),
+      );
+    }
   }
 
   void _setSort(_SortMode mode) {
@@ -2137,49 +2460,113 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   @override
   Widget build(BuildContext context) {
+    // Android landscape needs a compact search layout even AFTER the keyboard
+    // is dismissed. Otherwise the fixed library controls and suggestions may
+    // consume all available height and leave the title list with zero space.
+    final compactToolbar = MediaQuery.sizeOf(context).width < 560;
+    final compactLandscapeSearch = Platform.isAndroid &&
+        MediaQuery.orientationOf(context) == Orientation.landscape &&
+        (search.trim().isNotEmpty ||
+            MediaQuery.viewInsetsOf(context).bottom > 0);
     final visibleTracks = visible;
     final albumView = sortMode == _SortMode.album;
+    final artistView = sortMode == _SortMode.artist;
     final albumGroups = albumView ? _albumGroups(visibleTracks) : const <List<Track>>[];
-    final artistMatches = albumView ? const <List<Track>>[] : matchingArtists;
-    final albumMatches = albumView ? const <List<Track>>[] : matchingAlbums;
+    final artistGroups = artistView ? _artistGroups(visibleTracks) : const <List<Track>>[];
+    final artistMatches = albumView || artistView
+        ? const <List<Track>>[] : matchingArtists;
+    final albumMatches = albumView || artistView
+        ? const <List<Track>>[] : matchingAlbums;
 
     return Scaffold(
     appBar: AppBar(
-      title: Text(_showLibrary ? 'Bibliothek' : 'MP3 by Glasi'),
+      titleSpacing: compactToolbar ? 8 : NavigationToolbar.kMiddleSpacing,
+      title: Text(
+        _showLibrary ? 'Bibliothek' : 'MP3 by Glasi',
+        overflow: TextOverflow.ellipsis,
+        maxLines: 1,
+        style: compactToolbar
+            ? Theme.of(context).textTheme.titleLarge
+            : null,
+      ),
       actions: [
-      IconButton(
-        onPressed: () {
-          setState(() => _showLibrary = !_showLibrary);
-          widget.onLibraryVisibilityChanged?.call(_showLibrary);
-        },
-        icon: Icon(
-          _showLibrary ? Icons.play_circle_outline : Icons.library_music,
+        IconButton(
+          onPressed: () {
+            setState(() => _showLibrary = !_showLibrary);
+            widget.onLibraryVisibilityChanged?.call(_showLibrary);
+          },
+          icon: Icon(_showLibrary ? Icons.play_circle_outline : Icons.library_music),
+          tooltip: _showLibrary ? 'Aktueller Titel' : 'Bibliothek',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
         ),
-        tooltip: _showLibrary ? 'Aktueller Titel' : 'Bibliothek',
-      ),
-      IconButton(onPressed: _openQueue, icon: const Icon(Icons.queue_music), tooltip: 'Queue'),
-      IconButton(onPressed: _openPlaylists, icon: const Icon(Icons.playlist_play), tooltip: 'Playlists'),
-      IconButton(
-        onPressed: _openSpinning,
-        icon: Icon(
-          Icons.directions_bike,
-          color: _spinningSession == null
-              ? null
-              : Theme.of(context).colorScheme.primary,
+        IconButton(
+          onPressed: _openQueue,
+          icon: const Icon(Icons.queue_music),
+          tooltip: 'Queue',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
         ),
-        tooltip: _spinningSession == null
-            ? 'Spinning DJ'
-            : 'Laufende Session fortsetzen',
-      ),
-      IconButton(onPressed: addFiles, icon: const Icon(Icons.library_music), tooltip: 'Dateien hinzufügen'),
-      IconButton(onPressed: addFolder, icon: const Icon(Icons.folder_open), tooltip: Platform.isAndroid ? 'Smartphone-Musik scannen' : 'Ordner scannen'),
-    ]),
+        IconButton(
+          onPressed: _openPlaylists,
+          icon: const Icon(Icons.playlist_play),
+          tooltip: 'Playlists',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
+        ),
+        IconButton(
+          onPressed: _openSpinning,
+          icon: Icon(
+            Icons.directions_bike,
+            color: _spinningSession == null
+                ? null
+                : Theme.of(context).colorScheme.primary,
+          ),
+          tooltip: _spinningSession == null
+              ? 'Spinning DJ'
+              : 'Laufende Session fortsetzen',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
+        ),
+        // The library already exposes an add-files button below the search
+        // field. Keep it in the tablet toolbar without crowding small phones.
+        if (!compactToolbar)
+          IconButton(
+            onPressed: addFiles,
+            icon: const Icon(Icons.library_music),
+            tooltip: 'Dateien hinzufügen',
+          ),
+        IconButton(
+          onPressed: addFolder,
+          icon: const Icon(Icons.folder_open),
+          tooltip: Platform.isAndroid
+              ? 'Smartphone-Musik scannen'
+              : 'Ordner scannen',
+          iconSize: compactToolbar ? 22 : 24,
+          padding: compactToolbar ? EdgeInsets.zero : null,
+          constraints: compactToolbar
+              ? const BoxConstraints(minWidth: 36, minHeight: 40)
+              : null,
+        ),
+      ],
+    ),
     body: _showLibrary ? Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
         child: TextField(
           controller: _searchController,
-          onChanged: _onSearchChanged,
           decoration: InputDecoration(
             prefixIcon: const Icon(Icons.search),
             hintText: 'Titel, Interpret oder Album',
@@ -2194,7 +2581,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           ),
         ),
       ),
-      Padding(
+      if (!compactLandscapeSearch) Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
         child: Row(
           children: [
@@ -2245,7 +2632,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           ],
         ),
       ),
-      SizedBox(
+      if (!compactLandscapeSearch) SizedBox(
         height: 44,
         child: ListView(
           scrollDirection: Axis.horizontal,
@@ -2273,9 +2660,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           ],
         ),
       ),
-      Padding(
+      if (!compactLandscapeSearch) Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-        child: Row(children: [
+        child: Wrap(
+          spacing: 2,
+          runSpacing: 0,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
           const Icon(Icons.sort, size: 20),
           const SizedBox(width: 8),
           Text('Sortierung: ${_sortLabel()}'),
@@ -2283,7 +2674,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             const SizedBox(width: 12),
             Text('${analyzedCount}/${analysisTotal}'),
           ],
-          const Spacer(),
           IconButton(
             onPressed: _scrollLibraryToTop,
             tooltip: 'Zum Anfang',
@@ -2292,7 +2682,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           IconButton(
             onPressed: widget.player.currentTrack == null
                 ? null
-                : () => _scrollToCurrentTrack(visibleTracks),
+                : () => _scrollToCurrentTrack(
+                    visibleTracks,
+                    groups: artistView
+                        ? artistGroups
+                        : albumView ? albumGroups : null,
+                  ),
             tooltip: 'Zum aktuellen Titel',
             icon: const Icon(Icons.my_location),
           ),
@@ -2311,6 +2706,24 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.speed),
           ),
+          PopupMenuButton<String>(
+            tooltip: 'Bibliothek als CSV importieren/exportieren',
+            icon: const Icon(Icons.table_view_outlined),
+            onSelected: (action) {
+              if (action == 'export') { _exportLibraryCsv(); }
+              if (action == 'import') { _importLibraryCsv(); }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'export',
+                  child: Text('Gesamte Bibliothek als CSV exportieren')),
+              PopupMenuItem(value: 'import',
+                  child: Text('Spinning-Markierungen aus CSV importieren')),
+              PopupMenuItem<String>(
+                enabled: false,
+                child: Text('CSV: Semikolon (;) · UTF-8'),
+              ),
+            ],
+          ),
           PopupMenuButton<_SortMode>(
             tooltip: 'Sortieren nach',
             onSelected: _setSort,
@@ -2328,7 +2741,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           ),
         ]),
       ),
-      if (_backgroundBpmWorkerRunning || _artworkWorkerRunning)
+      if (!compactLandscapeSearch && (_backgroundBpmWorkerRunning || _artworkWorkerRunning))
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
           child: Align(
@@ -2353,7 +2766,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       Expanded(
         child: Column(
           children: [
-            if (artistMatches.isNotEmpty) ...[
+            if (!compactLandscapeSearch && artistMatches.isNotEmpty) ...[
               const Padding(
                 padding: EdgeInsets.fromLTRB(14, 4, 14, 4),
                 child: Align(
@@ -2447,7 +2860,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 ),
               ),
             ],
-            if (albumMatches.isNotEmpty) ...[
+            if (!compactLandscapeSearch && albumMatches.isNotEmpty) ...[
               const Padding(
                 padding: EdgeInsets.fromLTRB(14, 4, 14, 4),
                 child: Align(
@@ -2571,7 +2984,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 ),
               ),
             ],
-            if (!albumView && search.trim().isNotEmpty)
+            if (!compactLandscapeSearch && !albumView && !artistView && search.trim().isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
                 child: Align(
@@ -2583,13 +2996,80 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 ),
               ),
             Expanded(
-              child: albumView
+              child: artistView
+                  ? artistGroups.isEmpty
+                      ? const Center(child: Text('Keine Interpreten gefunden'))
+                      : NotificationListener<ScrollNotification>(
+                          onNotification: _onLibraryScroll,
+                          child: ListView.builder(
+                            controller: _libraryScrollController,
+                            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            itemExtent: 80,
+                            cacheExtent: 80,
+                            itemCount: artistGroups.length,
+                            itemBuilder: (context, index) {
+                              final artistTracks = artistGroups[index];
+                              final first = artistTracks.first;
+                              Track cover = first;
+                              for (final track in artistTracks) {
+                                if (track.artwork != null &&
+                                    track.artwork!.isNotEmpty) {
+                                  cover = track;
+                                  break;
+                                }
+                              }
+                              _loadVisibleArtwork(cover);
+                              final name = first.artist.trim().isEmpty
+                                  ? 'Unbekannter Interpret' : first.artist.trim();
+                              final albums = artistTracks
+                                  .map((track) => track.album.trim().toLowerCase())
+                                  .toSet().length;
+                              return ListTile(
+                                leading: cover.artwork == null
+                                    ? const CircleAvatar(child: Icon(Icons.person))
+                                    : ClipRRect(
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Image.memory(
+                                          cover.artwork!,
+                                          width: 48,
+                                          height: 48,
+                                          cacheWidth: 96,
+                                          cacheHeight: 96,
+                                          fit: BoxFit.cover,
+                                          gaplessPlayback: true,
+                                        ),
+                                      ),
+                                title: Text(name,
+                                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                                subtitle: Text(
+                                  '$albums Alben · ${artistTracks.length} Titel',
+                                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => ArtistScreen(
+                                      player: widget.player,
+                                      artist: name,
+                                      tracks: artistTracks,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        )
+                  : albumView
                   ? albumGroups.isEmpty
                       ? const Center(child: Text('Keine Alben gefunden'))
                       : NotificationListener<ScrollNotification>(
                           onNotification: _onLibraryScroll,
                           child: ListView.builder(
                             controller: _libraryScrollController,
+                            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                            physics: const AlwaysScrollableScrollPhysics(),
                             itemExtent: 80,
                             cacheExtent: 80,
                             itemCount: albumGroups.length,
@@ -2674,6 +3154,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       onNotification: _onLibraryScroll,
                       child: ListView.builder(
                       controller: _libraryScrollController,
+                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                      physics: const AlwaysScrollableScrollPhysics(),
                       itemExtent: 72,
                       cacheExtent: 72,
                       itemCount: visibleTracks.length,
@@ -2742,7 +3224,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                   if (action == 'spinning') {
                                     await _toggleSpinningTrack(t);
                                   }
-                                  if (action == 'bpm') {
+                                  if (action == 'spinning-phases') {
+                                     await _editSpinningPhases(t);
+                                   }
+                                   if (action == 'bpm') {
                                     await _editBpm(t);
                                   }
                                 },
@@ -2775,8 +3260,15 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                       ],
                                     ),
                                   ),
-                                  PopupMenuItem(
-                                    value: 'bpm',
+                                  const PopupMenuItem(
+                                     value: 'spinning-phases',
+                                     child: Row(children: [
+                                       Icon(Icons.tune), SizedBox(width: 10),
+                                       Text('Spinning-Phasen wählen'),
+                                     ]),
+                                   ),
+                                   PopupMenuItem(
+                                     value: 'bpm',
                                     child: Row(
                                       children: [
                                         const Icon(Icons.speed),
@@ -2824,10 +3316,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             final value = p.inMilliseconds.clamp(0, max.toInt()).toDouble();
 
             return SafeArea(
-              minimum: const EdgeInsets.only(bottom: 12),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(18, 18, 18, 28),
-                child: Column(children: [
+              minimum: const EdgeInsets.only(bottom: 8),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+                      child: Column(children: [
                 GestureDetector(
                   onTap: t == null
                       ? null
@@ -2838,6 +3333,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                 player: widget.player,
                                 spinningTrackIds: _spinningTrackIds,
                                 onToggleSpinning: _toggleSpinningTrack,
+                                onEditSpinningPhases: _editSpinningPhases,
                               ),
                             ),
                           ),
@@ -2866,10 +3362,59 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   ),
                 const SizedBox(height: 6),
                 GlasiVisualizer(playing: ps.data?.playing ?? false, bpm: t?.bpm),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const SizedBox(height: 8),
+                Center(
+                  child: FilterChip(
+                    avatar: const Icon(Icons.graphic_eq, size: 18),
+                    label: Text(widget.player.crossfadeEnabled
+                        ? 'DJ-Crossfade AN · ${widget.player.crossfadeSeconds.round()} s'
+                        : 'DJ-Crossfade AUS'),
+                    selected: widget.player.crossfadeEnabled,
+                    tooltip: 'DJ-Crossfade ein- oder ausschalten',
+                    onSelected: (_) async {
+                      await widget.player.toggleCrossfade();
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ),
+                Row(
+                  children: [
+                    const Text('1 s'),
+                    Expanded(
+                      child: Slider(
+                        value: (widget.player.crossfadeSeconds > 0
+                                ? widget.player.crossfadeSeconds
+                                : 5)
+                            .clamp(1.0, 12.0)
+                            .toDouble(),
+                        min: 1,
+                        max: 12,
+                        divisions: 11,
+                        label: '${widget.player.crossfadeSeconds.round()} s',
+                        onChanged: (v) {
+                          // The service updates the chosen duration
+                          // synchronously before persistence runs.
+                          unawaited(widget.player.setFadeDuration(v));
+                          setState(() {});
+                        },
+                        onChangeEnd: (v) async {
+                          await widget.player.setFadeDuration(v);
+                          await settings.setCrossfade(v);
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                    ),
+                    Text('${(widget.player.crossfadeSeconds > 0 ? widget.player.crossfadeSeconds : 5).round()} s'),
+                  ],
+                ),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
                   BpmBadge(bpm: t?.bpm, loading: analyzing && t != null && t.bpm == null),
                   if (t != null) ...[
-                    const SizedBox(width: 8),
                     Tooltip(
                       message: _spinningTrackIds.contains(t.id)
                           ? 'Aus Spinning entfernen'
@@ -2915,14 +3460,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                       ),
                     ),
                   ],
-                  const SizedBox(width: 8),
                   FilledButton.tonalIcon(
                     onPressed: t == null ? null : () => _analyzeTrack(t),
                     icon: const Icon(Icons.speed),
                     label: const Text('BPM'),
                   ),
                   if (t != null) ...[
-                    const SizedBox(width: 8),
                     FilledButton.tonalIcon(
                       onPressed: () => Navigator.push(
                         context,
@@ -2935,6 +3478,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     ),
                   ],
                 ]),
+                if (t != null) ...[
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => _editSpinningPhases(t),
+                    icon: const Icon(Icons.tune),
+                    label: const Text('Spinning-Phasen wählen'),
+                  ),
+                ],
                 if (t != null && onlineBpmTrackId == t.id && onlineBpmResult != null) ...[
                   const SizedBox(height: 4),
                   Text(
@@ -2971,56 +3522,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton(
-                      tooltip: 'Vorheriger Titel',
-                      onPressed: widget.player.previous,
-                      icon: const Icon(Icons.skip_previous),
-                      iconSize: 38,
-                    ),
-                    IconButton(
-                      tooltip: '10 Sekunden zurück',
-                      onPressed: t == null
-                          ? null
-                          : () => widget.player.seekRelative(
-                                const Duration(seconds: -10),
-                              ),
-                      icon: const Icon(Icons.replay_10),
-                      iconSize: 30,
-                    ),
-                    IconButton(
-                      onPressed: t == null
-                          ? null
-                          : ((ps.data?.playing ?? false)
-                              ? widget.player.pause
-                              : widget.player.play),
-                      icon: Icon(
-                        (ps.data?.playing ?? false)
-                            ? Icons.pause_circle
-                            : Icons.play_circle,
-                      ),
-                      iconSize: 66,
-                    ),
-                    IconButton(
-                      tooltip: '10 Sekunden vor',
-                      onPressed: t == null
-                          ? null
-                          : () => widget.player.seekRelative(
-                                const Duration(seconds: 10),
-                              ),
-                      icon: const Icon(Icons.forward_10),
-                      iconSize: 30,
-                    ),
-                    IconButton(
-                      tooltip: 'Nächster Titel',
-                      onPressed: widget.player.next,
-                      icon: const Icon(Icons.skip_next),
-                      iconSize: 38,
-                    ),
-                  ],
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
                       onPressed: widget.player.toggleShuffle,
                       color: widget.player.shuffle
                           ? Theme.of(context).colorScheme.primary
@@ -3051,8 +3552,68 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                   })),
                   const Icon(Icons.volume_up),
                 ])
-              ]),
-            ),
+                      ]),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            IconButton(
+                              tooltip: 'Vorheriger Titel',
+                              onPressed: widget.player.previous,
+                              icon: const Icon(Icons.skip_previous),
+                              iconSize: 38,
+                            ),
+                            IconButton(
+                              tooltip: '10 Sekunden zurück',
+                              onPressed: t == null
+                                  ? null
+                                  : () => widget.player.seekRelative(
+                                        const Duration(seconds: -10),
+                                      ),
+                              icon: const Icon(Icons.replay_10),
+                              iconSize: 30,
+                            ),
+                            IconButton(
+                              onPressed: t == null
+                                  ? null
+                                  : ((ps.data?.playing ?? false)
+                                      ? widget.player.pause
+                                      : widget.player.play),
+                              icon: Icon(
+                                (ps.data?.playing ?? false)
+                                    ? Icons.pause_circle
+                                    : Icons.play_circle,
+                              ),
+                              iconSize: 66,
+                            ),
+                            IconButton(
+                              tooltip: '10 Sekunden vor',
+                              onPressed: t == null
+                                  ? null
+                                  : () => widget.player.seekRelative(
+                                        const Duration(seconds: 10),
+                                      ),
+                              icon: const Icon(Icons.forward_10),
+                              iconSize: 30,
+                            ),
+                            IconButton(
+                              tooltip: 'Nächster Titel',
+                              onPressed: widget.player.next,
+                              icon: const Icon(Icons.skip_next),
+                              iconSize: 38,
+                            ),
+                          ],
+                        ),
+                    ),
+                  ),
+                ],
+              ),
             );
           },
         ),

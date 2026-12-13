@@ -15,6 +15,7 @@ import '../services/timed_interval_schedule.dart';
 import '../services/spinning_transfer_service.dart';
 import 'spinning_history_screen.dart';
 import 'spinning_live_screen.dart';
+import '../widgets/spinning_crossfade_control.dart';
 
 class SpinningScreen extends StatefulWidget {
   final AudioPlayerService player;
@@ -205,6 +206,202 @@ class _CurvePainter extends CustomPainter {
       oldDelegate.textColor != textColor;
 }
 
+
+class _HeartRatePlanningCard extends StatelessWidget {
+  final SpinningPlan plan;
+  final SpinningTrainingProfile profile;
+  final CustomBpmProfile? customProfile;
+  final int? maxHeartRate;
+
+  const _HeartRatePlanningCard({
+    required this.plan,
+    required this.profile,
+    required this.customProfile,
+    required this.maxHeartRate,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final windows = SpinningSessionController.phaseWindowsFor(
+      plan,
+      customProfile,
+    );
+    if (windows.isEmpty) return const SizedBox.shrink();
+
+    final ranges = <({Duration start, Duration end, int min, int max})>[];
+    for (var i = 0; i < windows.length; i++) {
+      final window = windows[i];
+      final standard = SpinningPlaylistService.heartRateRange(
+        profile,
+        window.phase,
+      );
+      // Custom HF targets belong to the chronological custom segment,
+      // not merely its phase (which may occur several times).
+      final custom = customProfile != null &&
+              i < customProfile!.segments.length
+          ? customProfile!.segments[i]
+          : null;
+      final min = custom?.minHeartRatePercent ?? standard.min;
+      final max = custom?.maxHeartRatePercent ?? standard.max;
+      ranges.add((
+        start: window.start,
+        end: window.end,
+        min: min < max ? min : max,
+        max: max > min ? max : min,
+      ));
+    }
+
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Geplante Herzfrequenzkurve',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              'HF-Zielbereiche über die Trainingszeit (% HFmax) – '
+              'keine gemessenen Pulswerte.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 140,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _HeartRatePlanningPainter(
+                  ranges: ranges,
+                  duration: plan.duration,
+                  lineColor: theme.colorScheme.primary,
+                  fillColor: theme.colorScheme.primary.withValues(alpha: .18),
+                  gridColor: theme.colorScheme.outlineVariant,
+                  textColor: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('0 min'),
+                Text('${plan.duration.inMinutes ~/ 2} min'),
+                Text('${plan.duration.inMinutes} min'),
+              ],
+            ),
+            if (maxHeartRate != null && maxHeartRate! > 0) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Dein HFmax: $maxHeartRate bpm · '
+                'Zielbereiche sind entsprechend umrechenbar.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeartRatePlanningPainter extends CustomPainter {
+  final List<({Duration start, Duration end, int min, int max})> ranges;
+  final Duration duration;
+  final Color lineColor;
+  final Color fillColor;
+  final Color gridColor;
+  final Color textColor;
+
+  const _HeartRatePlanningPainter({
+    required this.ranges,
+    required this.duration,
+    required this.lineColor,
+    required this.fillColor,
+    required this.gridColor,
+    required this.textColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (ranges.isEmpty || duration.inMilliseconds <= 0) return;
+    const left = 38.0;
+    const top = 8.0;
+    const bottom = 8.0;
+    final plotWidth = (size.width - left - 4).clamp(1.0, double.infinity).toDouble();
+    final plotHeight = (size.height - top - bottom).clamp(1.0, double.infinity).toDouble();
+    final plotBottom = top + plotHeight;
+    final milliseconds = duration.inMilliseconds.toDouble();
+
+    double x(Duration t) => left +
+        (t.inMilliseconds / milliseconds).clamp(0.0, 1.0).toDouble() * plotWidth;
+    double y(num percent) =>
+        plotBottom - ((percent - 40) / 60).clamp(0.0, 1.0).toDouble() * plotHeight;
+
+    final grid = Paint()..color = gridColor..strokeWidth = 1;
+    final textStyle = TextStyle(fontSize: 10, color: textColor);
+    for (final p in [40, 60, 80, 100]) {
+      final py = y(p);
+      canvas.drawLine(Offset(left, py), Offset(size.width - 4, py), grid);
+      final label = TextPainter(
+        text: TextSpan(text: '$p%', style: textStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      label.paint(canvas, Offset(0, py - label.height / 2));
+    }
+
+    final bandPaint = Paint()..color = fillColor;
+    final targetLine = Paint()
+      ..color = lineColor
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    final boundary = Paint()
+      ..color = lineColor.withValues(alpha: .40)
+      ..strokeWidth = 1;
+
+    double? previousY;
+    for (final range in ranges) {
+      final startX = x(range.start);
+      final endX = x(range.end);
+      if (endX <= startX) continue;
+      final upper = y(range.max);
+      final lower = y(range.min);
+      canvas.drawRect(
+        Rect.fromLTRB(startX, upper, endX, lower),
+        bandPaint,
+      );
+      final middle = y((range.min + range.max) / 2);
+      if (previousY != null) {
+        canvas.drawLine(
+          Offset(startX, previousY),
+          Offset(startX, middle),
+          targetLine,
+        );
+      }
+      canvas.drawLine(Offset(startX, middle), Offset(endX, middle), targetLine);
+      if (startX > left) {
+        canvas.drawLine(
+          Offset(startX, top),
+          Offset(startX, plotBottom),
+          boundary,
+        );
+      }
+      previousY = middle;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HeartRatePlanningPainter old) =>
+      old.ranges != ranges ||
+      old.duration != duration ||
+      old.lineColor != lineColor ||
+      old.fillColor != fillColor ||
+      old.gridColor != gridColor ||
+      old.textColor != textColor;
+}
+
 class _SpinningScreenState extends State<SpinningScreen> {
   final planner = SpinningPlaylistService();
   final library = LibraryService();
@@ -220,6 +417,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
   List<CustomBpmProfile> _customProfiles = const <CustomBpmProfile>[];
   String? _activeCustomProfileId;
   int? _maxHeartRate;
+  bool _planningHeartRateExpanded = true;
   SpinningPlan? plan;
   final Map<String, int> _songHeartRateLimits = <String, int>{};
   final Map<String, Set<SpinningPhase>> _phaseEligibility =
@@ -556,6 +754,9 @@ class _SpinningScreenState extends State<SpinningScreen> {
       };
 
   void _setPlan(SpinningPlan? next) {
+    // Per-song heart-rate ceilings are temporary planning overrides,
+    // never settings carried into the next workout or a regenerated plan.
+    if (!identical(plan, next)) _songHeartRateLimits.clear();
     plan = next;
     widget.onPlanChanged(next);
   }
@@ -869,7 +1070,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
               maxBpm: 120,
               minHeartRatePercent: 60,
               maxHeartRatePercent: 70,
-              phase: SpinningPhase.build,
+              phase: SpinningPhase.recovery,
             ),
             const CustomBpmSegment(
               label: 'Belastung',
@@ -1007,6 +1208,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
                             ),
                             items: [
                               for (final item in SpinningPhase.values)
+                                if (trainingProfile == SpinningTrainingProfile.interval ||
+                                    item != SpinningPhase.recovery)
                                 DropdownMenuItem(
                                   value: item,
                                   child: Text(_phaseLabel(item)),
@@ -1620,6 +1823,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
   String _phaseLabel(SpinningPhase phase) => switch (phase) {
     SpinningPhase.warmup => 'Warm-up',
     SpinningPhase.build => 'Aufbau',
+    SpinningPhase.recovery => 'Erholung',
     SpinningPhase.load => 'Belastung',
     SpinningPhase.peak => 'Peak',
     SpinningPhase.cooldown => 'Cool-down',
@@ -1709,6 +1913,18 @@ class _SpinningScreenState extends State<SpinningScreen> {
         phase: List<Track>.from(manualPhaseTracks[phase] ?? const <Track>[]),
     };
 
+    void applyWorkingSelection() {
+      if (!mounted) return;
+      setState(() {
+        for (final phase in SpinningPhase.values) {
+          manualPhaseTracks[phase]!
+            ..clear()
+            ..addAll(working[phase]!);
+        }
+        _setPlan(null);
+      });
+    }
+
     final accepted = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -1767,6 +1983,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
                     runSpacing: 6,
                     children: [
                       for (final phase in SpinningPhase.values)
+                        if (trainingProfile == SpinningTrainingProfile.interval ||
+                            phase != SpinningPhase.recovery)
                         ChoiceChip(
                           label: Text(
                             '${_phaseLabel(phase)} (${working[phase]!.length})',
@@ -1856,9 +2074,16 @@ class _SpinningScreenState extends State<SpinningScreen> {
                 onPressed: () => Navigator.pop(dialogContext, false),
                 child: const Text('Abbrechen'),
               ),
+              TextButton(
+                onPressed: () {
+                  applyWorkingSelection();
+                  setDialogState(() {});
+                },
+                child: const Text('Übernehmen'),
+              ),
               FilledButton(
                 onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Übernehmen'),
+                child: const Text('Fertig'),
               ),
             ],
           );
@@ -1866,16 +2091,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
       ),
     );
 
-    if (accepted != true || !mounted) return;
-
-    setState(() {
-      for (final phase in SpinningPhase.values) {
-        manualPhaseTracks[phase]!
-          ..clear()
-          ..addAll(working[phase]!);
-      }
-      _setPlan(null);
-    });
+    if (accepted == true) applyWorkingSelection();
   }
 
   void _replacePlanTracks(List<Track> nextTracks) {
@@ -1935,19 +2151,19 @@ class _SpinningScreenState extends State<SpinningScreen> {
   }
 
   Future<void> _addPlanTrack() async {
-    final current = plan;
-    if (current == null) return;
+    if (plan == null) return;
 
     var query = '';
-    final used = current.tracks.map((track) => track.id).toSet();
-
-    final selected = await showDialog<Track>(
+    // Keep this dialog open after adding a song: multiple additions should
+    // not require reopening the whole planner for each track.
+    final selectedIds = plan!.tracks.map((track) => track.id).toSet();
+    await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
           final q = query.trim().toLowerCase();
           final available = _activeLibrary.where((track) {
-            if (used.contains(track.id)) return false;
+            if (selectedIds.contains(track.id)) return false;
             if (track.bpm == null || track.bpm! <= 0) return false;
             if (q.isEmpty) return true;
             return track.title.toLowerCase().contains(q) ||
@@ -1956,8 +2172,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
           }).toList(growable: true)
             ..sort((a, b) {
               final artist = a.artist.toLowerCase().compareTo(
-                    b.artist.toLowerCase(),
-                  );
+                b.artist.toLowerCase(),
+              );
               if (artist != 0) return artist;
               return a.title.toLowerCase().compareTo(b.title.toLowerCase());
             });
@@ -1966,11 +2182,16 @@ class _SpinningScreenState extends State<SpinningScreen> {
             title: const Text('Titel zur Session hinzufügen'),
             content: SizedBox(
               width: 620,
-              height: 600,
+              height: (MediaQuery.sizeOf(dialogContext).height -
+                      MediaQuery.viewInsetsOf(dialogContext).bottom -
+                      MediaQuery.paddingOf(dialogContext).vertical -
+                      210)
+                  .clamp(120.0, 550.0)
+                  .toDouble(),
               child: Column(
                 children: [
                   TextField(
-                    autofocus: true,
+                    autofocus: false,
                     decoration: const InputDecoration(
                       prefixIcon: Icon(Icons.search),
                       hintText: 'Titel, Interpret oder Album',
@@ -1981,7 +2202,10 @@ class _SpinningScreenState extends State<SpinningScreen> {
                   const SizedBox(height: 8),
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Text('${available.length} passende Titel'),
+                    child: Text(
+                      '${available.length} passende Titel · '
+                      '${selectedIds.length} in der Session',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Expanded(
@@ -1997,11 +2221,23 @@ class _SpinningScreenState extends State<SpinningScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
-                            '${track.artist} · ${_bpmText(track.bpm!)}',
+                            '${track.artist} · ${track.bpm!.round()} BPM',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          onTap: () => Navigator.pop(dialogContext, track),
+                          onTap: () {
+                            final current = plan;
+                            if (current == null ||
+                                selectedIds.contains(track.id)) {
+                              return;
+                            }
+                            selectedIds.add(track.id);
+                            _replacePlanTracks([
+                              ...current.tracks,
+                              track,
+                            ]);
+                            setDialogState(() {});
+                          },
                         );
                       },
                     ),
@@ -2010,19 +2246,15 @@ class _SpinningScreenState extends State<SpinningScreen> {
               ),
             ),
             actions: [
-              TextButton(
+              FilledButton(
                 onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Abbrechen'),
+                child: const Text('Fertig'),
               ),
             ],
           );
         },
       ),
     );
-
-    if (selected == null || !mounted) return;
-    final next = List<Track>.from(current.tracks)..add(selected);
-    _replacePlanTracks(next);
   }
 
   Future<void> _editSongHeartRateLimit(Track track) async {
@@ -2046,7 +2278,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
                 decoration: InputDecoration(
                   labelText: 'Maximal % HFmax (optional)',
                   hintText: 'z. B. 75',
-                  helperText: 'Leer lassen für die Phasenvorgabe.',
+                  helperText: 'Nur diese Session; die Phase bleibt Obergrenze.',
                   errorText: validation,
                   border: const OutlineInputBorder(),
                 ),
@@ -2112,14 +2344,21 @@ class _SpinningScreenState extends State<SpinningScreen> {
     widget.onSessionChanged(session);
     unawaited(widget.player.play());
 
-    await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => SpinningLiveScreen(
-          session: session,
-          onSessionEnded: () => widget.onSessionChanged(null),
+    try {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => SpinningLiveScreen(
+            session: session,
+            onSessionEnded: () => widget.onSessionChanged(null),
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      // A manual limit is valid for this workout only. In particular,
+      // never reuse a Peak override when planning another Aufbau phase.
+      _songHeartRateLimits.clear();
+      if (mounted) setState(() {});
+    }
   }
   @override Widget build(BuildContext context) {
     final p = plan;
@@ -2133,6 +2372,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
           children: [
+      SpinningCrossfadeControl(player: widget.player),
       Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(children: [
         const Icon(Icons.directions_bike, size: 54),
         const SizedBox(height: 8),
@@ -2573,6 +2813,26 @@ class _SpinningScreenState extends State<SpinningScreen> {
           plan: p,
           profile: trainingProfile,
           displayBpm: _displayBpm,
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ExpansionTile(
+            key: const PageStorageKey('planning-heart-rate-chart'),
+            initiallyExpanded: _planningHeartRateExpanded,
+            onExpansionChanged: (expanded) =>
+                setState(() => _planningHeartRateExpanded = expanded),
+            leading: const Icon(Icons.favorite_outline),
+            title: const Text('Geplante Herzfrequenzkurve'),
+            subtitle: const Text('HF-Zielbereiche über die Session'),
+            children: [
+              _HeartRatePlanningCard(
+                plan: p,
+                profile: trainingProfile,
+                customProfile: _activeCustomProfile,
+                maxHeartRate: _activeCustomProfile?.maxHeartRate ?? _maxHeartRate,
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 14),
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

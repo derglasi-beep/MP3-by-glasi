@@ -343,9 +343,8 @@ class LibraryService {
     await temp.writeAsString(raw, flush: true);
 
     try {
-      if (await file.exists()) {
-        await file.delete();
-      }
+      // Never delete the only valid library snapshot before replacement.
+      // Windows may refuse to overwrite; the guarded fallback writes then.
       await temp.rename(file.path);
     } catch (_) {
       await file.writeAsString(raw, flush: true);

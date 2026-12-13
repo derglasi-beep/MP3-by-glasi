@@ -14,6 +14,7 @@ class SpinningSessionHistoryEntry {
   final int? aboveTargetSeconds;
   final int? targetMeasuredSeconds;
   final List<SpinningHistoryTrack> tracks;
+  final List<SpinningHeartRateSample> heartRateSamples;
   final bool completed;
   final String name;
   final String note;
@@ -29,6 +30,7 @@ class SpinningSessionHistoryEntry {
     this.aboveTargetSeconds,
     this.targetMeasuredSeconds,
     required this.tracks,
+    this.heartRateSamples = const [],
     required this.completed,
     this.name = '',
     this.note = '',
@@ -59,6 +61,30 @@ class SpinningSessionHistoryEntry {
       }
     }
 
+    final pulseSamples = <SpinningHeartRateSample>[];
+    if (json['heartRateSamples'] case final List samples) {
+      for (final item in samples) {
+        if (item is Map) {
+          final sample = SpinningHeartRateSample.fromJson(
+            Map<String, dynamic>.from(item),
+          );
+          if (sample != null) pulseSamples.add(sample);
+        } else if (item is List && item.length == 2) {
+          // Compact format for new recordings: [elapsedSeconds, bpm].
+          // Legacy recordings with named JSON fields remain readable.
+          final seconds = item[0];
+          final bpm = item[1];
+          if (seconds is int && seconds >= 0 &&
+              bpm is int && bpm > 0 && bpm < 255) {
+            pulseSamples.add(SpinningHeartRateSample(
+              secondsFromStart: seconds,
+              bpm: bpm,
+            ));
+          }
+        }
+      }
+    }
+
     return SpinningSessionHistoryEntry(
       id: json['id']?.toString() ?? '',
       startedAt:
@@ -75,6 +101,7 @@ class SpinningSessionHistoryEntry {
       aboveTargetSeconds: (json['aboveTargetSeconds'] as num?)?.toInt(),
       targetMeasuredSeconds: (json['targetMeasuredSeconds'] as num?)?.toInt(),
       tracks: tracks,
+      heartRateSamples: pulseSamples,
       completed: json['completed'] == true,
       name: json['name']?.toString() ?? '',
       note: json['note']?.toString() ?? '',
@@ -95,9 +122,41 @@ class SpinningSessionHistoryEntry {
             entry.key.toString(): entry.value,
         },
         'tracks': tracks.map((track) => track.toJson()).toList(growable: false),
+        // Store two integers rather than repeated field-name objects.
+        // Old snapshots still load through the Map branch above.
+        'heartRateSamples': [
+          for (final sample in heartRateSamples)
+            [sample.secondsFromStart, sample.bpm],
+        ],
         'completed': completed,
         'name': name,
         'note': note,
+      };
+}
+
+/// Real sensor reading sampled during playback, never inferred from music.
+class SpinningHeartRateSample {
+  final int secondsFromStart;
+  final int bpm;
+
+  const SpinningHeartRateSample({
+    required this.secondsFromStart,
+    required this.bpm,
+  });
+
+  static SpinningHeartRateSample? fromJson(Map<String, dynamic> json) {
+    final seconds = (json['secondsFromStart'] as num?)?.toInt();
+    final bpm = (json['bpm'] as num?)?.toInt();
+    if (seconds == null || seconds < 0 ||
+        bpm == null || bpm <= 0 || bpm >= 255) {
+      return null;
+    }
+    return SpinningHeartRateSample(secondsFromStart: seconds, bpm: bpm);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'secondsFromStart': secondsFromStart,
+        'bpm': bpm,
       };
 }
 
@@ -126,19 +185,42 @@ class SpinningSessionHistoryService {
   static const _key = 'spinning_session_history_v1';
   static const _maxEntries = 100;
 
+  // Serialize all read-modify-write operations, including across instances.
+  // Concurrent session completion and note edits previously could overwrite
+  // one another with an older history snapshot.
+  static Future<void> _writeTail = Future<void>.value();
+
+  Future<void> _enqueueWrite(Future<void> Function() action) {
+    final pending = _writeTail.then((_) => action());
+    // A failed save must be reported to its caller, but must not prevent
+    // later saves from running.
+    _writeTail = pending.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stack) {},
+    );
+    return pending;
+  }
+
   Future<List<SpinningSessionHistoryEntry>> load() async {
+    // When the history screen opens while a session is being saved, show
+    // the fully written snapshot rather than the previous one.
+    await _writeTail;
+    return _readEntries(strict: false);
+  }
+
+  Future<List<SpinningSessionHistoryEntry>> _readEntries({
+    required bool strict,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key);
     if (raw == null || raw.isEmpty) {
       return const <SpinningSessionHistoryEntry>[];
     }
-
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List) {
-        return const <SpinningSessionHistoryEntry>[];
+        throw const FormatException('Spinning-Historie hat kein Listenformat.');
       }
-
       final result = <SpinningSessionHistoryEntry>[];
       for (final item in decoded) {
         if (item is Map) {
@@ -151,64 +233,73 @@ class SpinningSessionHistoryService {
       result.sort((a, b) => b.startedAt.compareTo(a.startedAt));
       return result;
     } catch (_) {
+      // The UI can show an empty view if an older snapshot is corrupt.
+      // Writing must fail instead of silently replacing the saved data.
+      if (strict) rethrow;
       return const <SpinningSessionHistoryEntry>[];
     }
   }
 
-  Future<void> add(SpinningSessionHistoryEntry entry) async {
-    final entries = await load();
-    final next = <SpinningSessionHistoryEntry>[
-      entry,
-      ...entries.where((item) => item.id != entry.id),
-    ];
-    if (next.length > _maxEntries) {
-      next.removeRange(_maxEntries, next.length);
-    }
-
+  Future<void> _persist(List<SpinningSessionHistoryEntry> entries) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
+    final saved = await prefs.setString(
       _key,
-      jsonEncode(next.map((item) => item.toJson()).toList(growable: false)),
+      jsonEncode(entries.map((item) => item.toJson()).toList(growable: false)),
     );
+    if (!saved) {
+      throw StateError('Trainingshistorie konnte nicht gespeichert werden.');
+    }
   }
+
+  Future<void> add(SpinningSessionHistoryEntry entry) => _enqueueWrite(() async {
+        final entries = await _readEntries(strict: true);
+        final next = <SpinningSessionHistoryEntry>[
+          entry,
+          ...entries.where((item) => item.id != entry.id),
+        ];
+        if (next.length > _maxEntries) {
+          next.removeRange(_maxEntries, next.length);
+        }
+        await _persist(next);
+      });
 
   Future<void> updateDetails({
     required String id,
     required String name,
     required String note,
-  }) async {
-    final entries = await load();
-    final next = <SpinningSessionHistoryEntry>[
-      for (final entry in entries)
-        if (entry.id == id)
-          SpinningSessionHistoryEntry(
-            id: entry.id,
-            startedAt: entry.startedAt,
-            durationSeconds: entry.durationSeconds,
-            averageHeartRate: entry.averageHeartRate,
-            maxHeartRate: entry.maxHeartRate,
-            configuredMaxHeartRate: entry.configuredMaxHeartRate,
-            zoneSeconds: entry.zoneSeconds,
-            aboveTargetSeconds: entry.aboveTargetSeconds,
-            targetMeasuredSeconds: entry.targetMeasuredSeconds,
-            tracks: entry.tracks,
-            completed: entry.completed,
-            name: name.trim(),
-            note: note.trim(),
-          )
-        else
-          entry,
-    ];
+  }) =>
+      _enqueueWrite(() async {
+        final entries = await _readEntries(strict: true);
+        final next = <SpinningSessionHistoryEntry>[
+          for (final entry in entries)
+            if (entry.id == id)
+              SpinningSessionHistoryEntry(
+                id: entry.id,
+                startedAt: entry.startedAt,
+                durationSeconds: entry.durationSeconds,
+                averageHeartRate: entry.averageHeartRate,
+                maxHeartRate: entry.maxHeartRate,
+                configuredMaxHeartRate: entry.configuredMaxHeartRate,
+                zoneSeconds: entry.zoneSeconds,
+                aboveTargetSeconds: entry.aboveTargetSeconds,
+                targetMeasuredSeconds: entry.targetMeasuredSeconds,
+                tracks: entry.tracks,
+                heartRateSamples: entry.heartRateSamples,
+                completed: entry.completed,
+                name: name.trim(),
+                note: note.trim(),
+              )
+            else
+              entry,
+        ];
+        await _persist(next);
+      });
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _key,
-      jsonEncode(next.map((item) => item.toJson()).toList(growable: false)),
-    );
-  }
-
-  Future<void> clear() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_key);
-  }
+  Future<void> clear() => _enqueueWrite(() async {
+        final prefs = await SharedPreferences.getInstance();
+        final removed = await prefs.remove(_key);
+        if (!removed) {
+          throw StateError('Trainingshistorie konnte nicht gelöscht werden.');
+        }
+      });
 }
