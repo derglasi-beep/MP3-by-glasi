@@ -87,6 +87,94 @@ void main() {
     expect(definitions, containsAllInOrder([0, 21, 20, 19, 18, 34]));
   });
 
+  /// Small independent FIT message decoder for verifying field numbers,
+  /// values and record boundaries (not only the exported CRC).
+  List<({int global, Map<int, int> fields})> decodeFit(List<int> fit) {
+    final definitions = <int, ({
+      int global,
+      List<({int field, int size})> fields
+    })>{};
+    final messages = <({int global, Map<int, int> fields})>[];
+    final contentEnd = fit.length - 2;
+    var at = fit[0];
+    while (at < contentEnd) {
+      final header = fit[at++];
+      final local = header & 0x0F;
+      if ((header & 0x40) != 0) {
+        final global = read16(fit, at + 2);
+        final count = fit[at + 4];
+        final fields = <({int field, int size})>[];
+        for (var field = 0; field < count; field++) {
+          fields.add((
+            field: fit[at + 5 + field * 3],
+            size: fit[at + 6 + field * 3],
+          ));
+        }
+        definitions[local] = (global: global, fields: fields);
+        at += 5 + count * 3;
+      } else {
+        final definition = definitions[local]!;
+        final values = <int, int>{};
+        for (final field in definition.fields) {
+          var value = 0;
+          for (var byte = 0; byte < field.size; byte++) {
+            value |= fit[at++] << (8 * byte);
+          }
+          values[field.field] = value;
+        }
+        messages.add((global: definition.global, fields: values));
+      }
+    }
+    expect(at, contentEnd);
+    return messages;
+  }
+
+  test('FIT activity fields use manual / activity / stop enums', () {
+    final messages = decodeFit(exporter.fit(entry));
+    final activity = messages.singleWhere((message) => message.global == 34);
+    expect(activity.fields[1], 1); // num_sessions
+    expect(activity.fields[2], 0); // manual activity
+    expect(activity.fields[3], 26); // event activity
+    expect(activity.fields[4], 1); // stop
+    final session = messages.singleWhere((message) => message.global == 18);
+    expect(session.fields[5], 2); // cycling
+    expect(session.fields[6], 6); // indoor cycling
+    expect(session.fields[7], 1800000); // timer ms
+    expect(session.fields[16], 134); // average HR summary
+    expect(session.fields[17], 158); // max HR summary
+  });
+
+  test('FIT records contain only genuinely recorded HR samples', () {
+    final withSamples = SpinningSessionHistoryEntry(
+      id: 'real-sensor',
+      startedAt: entry.startedAt,
+      durationSeconds: 30,
+      averageHeartRate: 134,
+      maxHeartRate: 158,
+      configuredMaxHeartRate: 185,
+      zoneSeconds: const {},
+      tracks: const [],
+      completed: true,
+      heartRateSamples: const [
+        SpinningHeartRateSample(secondsFromStart: 5, bpm: 132),
+        SpinningHeartRateSample(secondsFromStart: 10, bpm: 140),
+      ],
+    );
+    final records = decodeFit(exporter.fit(withSamples))
+        .where((message) => message.global == 20)
+        .toList();
+    expect(records.length, 2);
+    expect(records.map((record) => record.fields[3]).toList(), [132, 140]);
+
+    final legacyRecords = decodeFit(exporter.fit(entry))
+        .where((message) => message.global == 20)
+        .toList();
+    expect(legacyRecords, isNotEmpty);
+    for (final record in legacyRecords) {
+      expect(record.fields.containsKey(3), false);
+    }
+  });
+
   test('real pulse samples appear in FIT and TCX exports', () {
     final recorded = SpinningSessionHistoryEntry(
       id: 'samples',
