@@ -208,6 +208,40 @@ class SpinningActivityExportService {
       u8(_validHeartRate(entry.maxHeartRate)),
     ]);
 
+    // 216 time_in_zone: per-zone durations already measured by the
+    // session controller. Zone 1 currently covers <60% HFmax, with zones
+    // 2–5 starting at 60/70/80/90%; do not map these to Zepp's separate
+    // user-configured zone thresholds without real data.
+    final zoneTotal = entry.zoneSeconds.values
+        .fold<int>(0, (total, seconds) =>
+            total + (seconds > 0 ? seconds : 0));
+    final configuredMax = entry.configuredMaxHeartRate;
+    if (zoneTotal > 0 && configuredMax != null &&
+        configuredMax > 0 && configuredMax < 255) {
+      final boundaries = <int>[
+        for (final percent in [60, 70, 80, 90])
+          (configuredMax * percent / 100).round().clamp(1, 254).toInt(),
+        254,
+      ];
+      definition(6, 216, [
+        (num: 0, size: 2, type: 132), // referenced message: session
+        (num: 1, size: 2, type: 132), // session index: 0
+        (num: 2, size: 24, type: 134), // six uint32 times, scale 1000
+        (num: 6, size: 5, type: 2), // zone upper boundaries in bpm
+      ]);
+      data(6, [
+        u16(18),
+        u16(0),
+        [
+          ...u32(0), // below zone 1 (not separately tracked)
+          for (var zone = 1; zone <= 5; zone++)
+            ...u32(((entry.zoneSeconds[zone] ?? 0)
+                    .clamp(0, duration)) * 1000),
+        ],
+        boundaries,
+      ]);
+    }
+
     // 34 activity: total time and a single completed workout.
     definition(5, 34, [
       (num: 253, size: 4, type: 134),
