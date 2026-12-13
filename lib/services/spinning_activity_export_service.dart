@@ -216,7 +216,8 @@ class SpinningActivityExportService {
       (num: 3, size: 1, type: 0),
       (num: 4, size: 1, type: 0),
     ]);
-    data(5, [u32(end), u32(elapsedMillis), u16(1), u8(26), u8(1), u8(0)]);
+    // Activity type=manual (0), event=activity (26), event_type=stop (1).
+    data(5, [u32(end), u32(elapsedMillis), u16(1), u8(0), u8(26), u8(1)]);
 
     final dataBytes = bytes.toBytes();
     final header = BytesBuilder()
