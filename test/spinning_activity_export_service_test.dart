@@ -276,6 +276,48 @@ void main() {
     expect(loaded.heartRateSamples.first.bpm, 137);
   });
 
+  test('CSV lists only real pulse readings in chronological order', () {
+    final recorded = SpinningSessionHistoryEntry(
+      id: 'long-session',
+      startedAt: entry.startedAt,
+      durationSeconds: 5400,
+      averageHeartRate: 134,
+      maxHeartRate: 158,
+      configuredMaxHeartRate: 200,
+      zoneSeconds: const {},
+      tracks: const [],
+      completed: true,
+      heartRateSamples: const [
+        SpinningHeartRateSample(secondsFromStart: 3661, bpm: 142),
+        SpinningHeartRateSample(secondsFromStart: 5, bpm: 120),
+        SpinningHeartRateSample(secondsFromStart: 5500, bpm: 145),
+      ],
+    );
+    final csv = exporter.pulseTimelineCsv(recorded);
+    expect(csv, contains('Trainingssekunde;Trainingszeit;Puls bpm;Puls % HFmax'));
+    expect(csv, contains('5;00:00:05;120;60'));
+    expect(csv, contains('3661;01:01:01;142;71'));
+    expect(csv, isNot(contains('5500;')));
+    expect(csv.indexOf('5;00:00:05'), lessThan(csv.indexOf('3661;01:01:01')));
+    expect(csv, contains('\\r\\n'));
+  });
+
+  test('CSV does not invent pulse or HFmax percentage for legacy sessions', () {
+    final legacy = SpinningSessionHistoryEntry(
+      id: 'old-session',
+      startedAt: entry.startedAt,
+      durationSeconds: 100,
+      averageHeartRate: 120,
+      maxHeartRate: 150,
+      configuredMaxHeartRate: null,
+      zoneSeconds: const {},
+      tracks: const [],
+      completed: true,
+    );
+    expect(exporter.pulseTimelineCsv(legacy),
+        'Trainingssekunde;Trainingszeit;Puls bpm;Puls % HFmax');
+  });
+
   test('missing heart-rate data is never synthesized', () {
     final noHr = SpinningSessionHistoryEntry(
       id: 'no-hr',
