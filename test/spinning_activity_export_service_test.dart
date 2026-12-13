@@ -181,8 +181,21 @@ void main() {
     final zone = messages.singleWhere((message) => message.global == 216);
     expect(zone.fields[0], 18); // referenced FIT session message
     expect(zone.fields[1], 0); // first session
+    final session = messages.singleWhere((message) => message.global == 18);
+    expect(session.fields.containsKey(65), true);
     // Decode raw zone array by finding its definition (24-byte field).
-    final zoneDefinition = file.indexOf(0x46, 14); // local message 6
+    var zoneDefinition = -1;
+    for (var index = 14; index + 6 < file.length - 2; index++) {
+      if (file[index] == 0x46 &&
+          file[index + 1] == 0 &&
+          file[index + 2] == 0 &&
+          file[index + 3] == 216 &&
+          file[index + 4] == 0 &&
+          file[index + 5] == 4) {
+        zoneDefinition = index;
+        break;
+      }
+    }
     expect(zoneDefinition, greaterThan(0));
     expect(read16(file, zoneDefinition + 3), 216);
     final count = file[zoneDefinition + 5];
