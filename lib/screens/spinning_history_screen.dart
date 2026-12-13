@@ -162,7 +162,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       rows.add(['Pulsverlauf', 'Keine zeitlichen Pulsmesswerte gespeichert']);
     } else {
       rows.add(['Pulsverlauf · echte HF-Sensordaten']);
-      for (final line in timeline.split('\\r\\n')) {
+      for (final line in timeline.split('\r\n')) {
         rows.add(line.split(';'));
       }
     }
