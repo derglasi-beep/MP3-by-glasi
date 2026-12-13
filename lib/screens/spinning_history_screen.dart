@@ -162,6 +162,15 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
   Future<void> _exportSession(
     SpinningSessionHistoryEntry entry,
   ) async {
+    final pulseCount = entry.heartRateSamples.length;
+    final zoneSeconds = entry.zoneSeconds.values
+        .fold<int>(0, (total, seconds) => total + seconds);
+    final detailText = pulseCount > 0
+        ? '$pulseCount echte Pulsmesspunkte'
+            '${zoneSeconds > 0 ? ' · HF-Zonen erfasst' : ''}'
+        : zoneSeconds > 0
+            ? 'HF-Zonen und Durchschnitt, kein historischer Pulsverlauf'
+            : 'Nur Trainingszusammenfassung ohne Pulsverlauf';
     final format = await showDialog<String>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
@@ -169,10 +178,10 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.pop(dialogContext, 'fit'),
-            child: const ListTile(
-              leading: Icon(Icons.monitor_heart_outlined),
-              title: Text('FIT · Trainingsdatei'),
-              subtitle: Text('Indoor-Cycling-Zusammenfassung für Sport-Apps'),
+            child: ListTile(
+              leading: const Icon(Icons.monitor_heart_outlined),
+              title: const Text('FIT · Trainingsdatei'),
+              subtitle: Text(detailText),
             ),
           ),
           SimpleDialogOption(
