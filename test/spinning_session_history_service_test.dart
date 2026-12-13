@@ -1,0 +1,91 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mp3_by_glasi/services/spinning_session_history_service.dart';
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  SpinningSessionHistoryEntry session(int id) => SpinningSessionHistoryEntry(
+        id: '$id',
+        startedAt: DateTime.utc(2026, 12, 13).add(Duration(minutes: id)),
+        durationSeconds: 1800,
+        averageHeartRate: 135,
+        maxHeartRate: 165,
+        configuredMaxHeartRate: 185,
+        zoneSeconds: const {1: 120, 2: 900, 3: 780},
+        tracks: const [SpinningHistoryTrack(title: 'Track', artist: 'Artist')],
+        heartRateSamples: const [
+          SpinningHeartRateSample(secondsFromStart: 5, bpm: 115),
+          SpinningHeartRateSample(secondsFromStart: 10, bpm: 120),
+        ],
+        completed: true,
+      );
+
+  test('concurrent saves from separate instances retain every session', () async {
+    final first = SpinningSessionHistoryService();
+    final second = SpinningSessionHistoryService();
+    await Future.wait([
+      first.add(session(1)),
+      second.add(session(2)),
+      first.add(session(3)),
+    ]);
+    final entries = await second.load();
+    expect(entries.map((entry) => entry.id).toSet(), {'1', '2', '3'});
+    expect(entries.first.id, '3');
+  });
+
+  test('editing a note while adding a session preserves both writes', () async {
+    final first = SpinningSessionHistoryService();
+    final second = SpinningSessionHistoryService();
+    await first.add(session(1));
+    await Future.wait([
+      first.updateDetails(id: '1', name: 'Intervalle', note: 'Sehr gut'),
+      second.add(session(2)),
+    ]);
+    final entries = await first.load();
+    expect(entries.length, 2);
+    final edited = entries.singleWhere((entry) => entry.id == '1');
+    expect(edited.name, 'Intervalle');
+    expect(edited.note, 'Sehr gut');
+    expect(edited.heartRateSamples.length, 2);
+    expect(edited.zoneSeconds[2], 900);
+  });
+
+  test('concurrent delete and add are ordered, not interleaved', () async {
+    final first = SpinningSessionHistoryService();
+    final second = SpinningSessionHistoryService();
+    await first.add(session(1));
+    await Future.wait([
+      first.clear(),
+      second.add(session(2)),
+    ]);
+    final entries = await first.load();
+    expect(entries.map((entry) => entry.id).toList(), ['2']);
+  });
+
+  test('corrupt persisted history cannot be silently overwritten', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('spinning_session_history_v1', '{invalid json');
+    final service = SpinningSessionHistoryService();
+    expect(await service.load(), isEmpty);
+    await expectLater(service.add(session(1)), throwsFormatException);
+    expect(prefs.getString('spinning_session_history_v1'), '{invalid json');
+  });
+
+  test('retains the newest one hundred sessions', () async {
+    final service = SpinningSessionHistoryService();
+    for (var i = 0; i < 105; i++) {
+      await service.add(session(i));
+    }
+    final entries = await service.load();
+    expect(entries.length, 100);
+    expect(entries.first.id, '104');
+    expect(entries.last.id, '5');
+    final prefs = await SharedPreferences.getInstance();
+    expect(jsonDecode(prefs.getString('spinning_session_history_v1')!), isList);
+  });
+}
