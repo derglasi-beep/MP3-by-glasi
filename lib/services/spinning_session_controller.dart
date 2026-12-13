@@ -142,30 +142,10 @@ class SpinningSessionController {
 
       final max = maxHeartRate;
       if (max != null && max > 0) {
-        final ceiling = current == null
-            ? null
-            : maxPercentForTrack(current);
-        final phaseCeiling = _targetCeilingAt(elapsed);
-        // A temporary song override must not turn a moderate phase into
-        // a Peak during the workout or in its recorded statistics.
-        final effectiveCeiling = ceiling == null
-            ? phaseCeiling
-            : phaseCeiling == null
-                ? ceiling
-                : (ceiling < phaseCeiling ? ceiling : phaseCeiling);
-        // Manual targets are session-only and may lower, but never raise,
-        // the safe ceiling of the current phase or song.
-        final manual = _manualHeartRateTargetPercent;
-        final sessionCeiling = manual == null
-            ? effectiveCeiling
-            : effectiveCeiling == null
-                ? manual
-                : (manual < effectiveCeiling ? manual : effectiveCeiling);
-        if (sessionCeiling != null) {
-          _targetMeasuredSeconds++;
-          if (bpm / max * 100 > sessionCeiling) {
-            _aboveTargetSeconds++;
-          }
+        final sessionCeiling = currentEffectiveHeartRateRange.max;
+        _targetMeasuredSeconds++;
+        if (bpm / max * 100 > sessionCeiling) {
+          _aboveTargetSeconds++;
         }
       }
     });
@@ -325,12 +305,38 @@ class SpinningSessionController {
   TimedIntervalStep? get nextTimedStep =>
       usesTimedIntervals ? timedSchedule.nextAfter(elapsed) : null;
 
-  ({int min, int max}) get currentHeartRateRange =>
-      SpinningPlaylistService.heartRateRange(
-        trainingProfile,
-        usesTimedIntervals
-            ? (currentTimedStep?.phase ?? SpinningPhase.cooldown)
-            : currentPhaseWindow.phase,
+  /// Phase-specific HF target, including custom segment bounds.
+  /// When music extends beyond a planned boundary, the active song phase
+  /// (not the wall-clock phase) still governs the target.
+  ({int min, int max}) get currentHeartRateRange {
+    final phase = currentPhaseWindow.phase;
+    final standard = SpinningPlaylistService.heartRateRange(
+      trainingProfile,
+      phase,
+    );
+    final profile = customProfile;
+    if (usesTimedIntervals ||
+        profile == null ||
+        _activeWindowIndex >= profile.segments.length) {
+      return standard;
+    }
+    final segment = profile.segments[_activeWindowIndex];
+    if (segment.minHeartRatePercent == null ||
+        segment.maxHeartRatePercent == null) {
+      return standard;
+    }
+    return (
+      min: segment.minHeartRatePercent!,
+      max: segment.maxHeartRatePercent!,
+    );
+  }
+
+  /// The single effective target shared by the UI and session statistics.
+  ({int min, int max}) get currentEffectiveHeartRateRange =>
+      SpinningPlaylistService.effectiveHeartRateRange(
+        phaseRange: currentHeartRateRange,
+        trackMaxPercent: maxPercentForTrack(player.currentTrack),
+        manualMaxPercent: _manualHeartRateTargetPercent,
       );
 
   SpinningPhaseWindow get currentPhaseWindow {
@@ -458,24 +464,6 @@ class SpinningSessionController {
   void removeTrackPhase(Track track) {
     phaseByTrackId.remove(track.id);
   }
-
-  int? _targetCeilingAt(Duration position) {
-    if (usesTimedIntervals) {
-      final phase = timedSchedule.stepAt(position)?.phase;
-      return phase == null ? null : _standardPhaseCeiling(phase);
-    }
-    final profile = customProfile;
-    if (profile != null &&
-        _activeWindowIndex < profile.segments.length) {
-      final segment = profile.segments[_activeWindowIndex];
-      return segment.maxHeartRatePercent ??
-          _standardPhaseCeiling(segment.phase);
-    }
-    return _standardPhaseCeiling(currentPhaseWindow.phase);
-  }
-
-  int _standardPhaseCeiling(SpinningPhase phase) =>
-      SpinningPlaylistService.heartRateRange(trainingProfile, phase).max;
 
   int? _zoneForHeartRate(int bpm) {
     final max = maxHeartRate;
