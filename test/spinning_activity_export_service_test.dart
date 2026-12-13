@@ -69,18 +69,15 @@ void main() {
         final global = read16(fit, at + 2);
         final numFields = fit[at + 4];
         definitions.add(global);
-        at += 5 + numFields * 3;
-        // The next data item uses this local definition.
-        expect(at, lessThan(contentEnd));
-        expect(fit[at] & 0x0F, local);
-        at++;
         var size = 0;
         for (var field = 0; field < numFields; field++) {
-          size += fit[at - (numFields * 3) - 1 + field * 3 + 1];
+          size += fit[at + 5 + field * 3 + 1];
         }
-        // Validate expected encoding by seeking known sizes from definitions
-        // below rather than relying on a FIT decoder in the app.
-        at += size;
+        at += 5 + numFields * 3;
+        // A definition is immediately followed by its data message.
+        expect(at, lessThan(contentEnd));
+        expect(fit[at] & 0x0F, local);
+        at += 1 + size;
       } else {
         // The only repeated data items are timestamp-only records and events.
         at += local == 1 ? 6 : local == 2 ? 4 : 0;
