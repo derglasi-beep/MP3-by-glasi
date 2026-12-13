@@ -124,14 +124,16 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
   }
 
   Future<void> _addTrackToSession() async {
-    final searchController = TextEditingController();
+    // Keep dialog text as local state. Disposing an external controller
+    // immediately after Navigator.pop can race the dialog's exit animation.
+    var searchText = '';
     var selectedPhase = _phaseWindowAt(_sessionElapsed).phase;
 
     final result = await showDialog<({Track track, SpinningPhase phase})>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final query = searchController.text.trim().toLowerCase();
+          final query = searchText.trim().toLowerCase();
           final queuedIds = widget.player.queue.map((track) => track.id).toSet();
           final matches = widget.session.library.where((track) {
             if (queuedIds.contains(track.id)) return false;
@@ -145,7 +147,14 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
             title: const Text('Titel zur Session hinzufügen'),
             content: SizedBox(
               width: 660,
-              height: 560,
+              // Account for the keyboard and the AlertDialog title/actions.
+              // A fixed 560px dialog overflows on portrait devices.
+              height: (MediaQuery.sizeOf(dialogContext).height -
+                      MediaQuery.viewInsetsOf(dialogContext).bottom -
+                      MediaQuery.paddingOf(dialogContext).vertical -
+                      200)
+                  .clamp(100.0, 520.0)
+                  .toDouble(),
               child: Column(
                 children: [
                   DropdownButtonFormField<SpinningPhase>(
@@ -169,9 +178,9 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                   ),
                   const SizedBox(height: 10),
                   TextField(
-                    controller: searchController,
                     autofocus: true,
-                    onChanged: (_) => setDialogState(() {}),
+                    onChanged: (value) =>
+                        setDialogState(() => searchText = value),
                     decoration: const InputDecoration(
                       prefixIcon: Icon(Icons.search),
                       hintText: 'Titel, Interpret oder Album',
@@ -227,8 +236,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
       ),
     );
 
-    searchController.dispose();
-    if (result == null) return;
+    if (result == null || !mounted) return;
 
     final track = result.track;
     final phase = result.phase;
