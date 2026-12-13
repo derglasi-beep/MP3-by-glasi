@@ -200,6 +200,29 @@ class SpinningPlaylistService {
 
   /// HFmax-Ziele der Standardprofile. Herztraining setzt bewusst auf
   /// moderate Ausdauerbelastung statt Spitzen in Zone 5.
+  /// Calculates the actual session HF limit, never allowing a track-specific
+  /// or manual adjustment to raise the phase ceiling.
+  ///
+  /// The minimum is reduced to the effective ceiling if needed, so displayed
+  /// target ranges remain valid even when a lower limit was selected.
+  static ({int min, int max}) effectiveHeartRateRange({
+    required ({int min, int max}) phaseRange,
+    int? trackMaxPercent,
+    int? manualMaxPercent,
+  }) {
+    var ceiling = phaseRange.max;
+    if (trackMaxPercent != null && trackMaxPercent < ceiling) {
+      ceiling = trackMaxPercent;
+    }
+    if (manualMaxPercent != null && manualMaxPercent < ceiling) {
+      ceiling = manualMaxPercent;
+    }
+    return (
+      min: phaseRange.min > ceiling ? ceiling : phaseRange.min,
+      max: ceiling,
+    );
+  }
+
   static ({int min, int max}) heartRateRange(
     SpinningTrainingProfile profile,
     SpinningPhase phase,
