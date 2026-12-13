@@ -121,8 +121,10 @@ class SpinningSessionController {
       final sensorState = heartRateSensor.state;
       final bpm = sensorState.bpm;
       final measuredAt = sensorState.measuredAt;
+      final now = DateTime.now();
       final measurementIsFresh = measuredAt != null &&
-          DateTime.now().difference(measuredAt) <= const Duration(seconds: 4);
+          !measuredAt.isAfter(now) &&
+          now.difference(measuredAt) <= const Duration(seconds: 4);
       if (sensorState.status != HeartRateSensorStatus.connected ||
           bpm == null ||
           bpm <= 0 ||
@@ -532,8 +534,10 @@ class SpinningSessionController {
 
   void jumpTo(Duration position) {
     final wasRunning = isRunning;
-    _runningSince = null;
-    // Never make real elapsed time jump backwards on a manual phase skip.
+    // Preserve all music playback time already accumulated. Clearing the
+    // running timestamp first silently discarded the current running segment.
+    _commitRunningTime();
+    // A manual phase skip can only move time forward.
     if (position > _offset) _offset = position;
     _syncWindowToCurrentTrack();
     if (wasRunning && !ended && !completed) {
