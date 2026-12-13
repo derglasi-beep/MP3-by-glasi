@@ -10,7 +10,6 @@ import '../services/heart_rate_sensor_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
 import '../widgets/spinning_crossfade_control.dart';
-import '../widgets/live_heart_rate_curve.dart';
 
 class SpinningLiveScreen extends StatefulWidget {
   final SpinningSessionController session;
@@ -445,23 +444,55 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     );
   }
 
-  int _plannedHeartRatePercentAt(Duration time) {
-    if (widget.session.usesTimedIntervals) {
-      final phase = widget.session.timedSchedule.stepAt(time)?.phase;
-      if (phase != null) return _heartRateRange(phase, null).max;
-    }
-
-    final windows = SpinningSessionController.phaseWindowsFor(
-      widget.plan,
-      widget.customProfile,
+  Future<void> _editSessionHeartRateTarget() async {
+    var selectedPercent =
+        widget.session.manualHeartRateTargetPercent ?? 75;
+    final newPercent = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('HF-Ziel für diese Session'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('$selectedPercent % HFmax'),
+              Slider(
+                value: selectedPercent.toDouble(),
+                min: 40,
+                max: 100,
+                divisions: 60,
+                label: '$selectedPercent %',
+                onChanged: (value) =>
+                    update(() => selectedPercent = value.round()),
+              ),
+              const Text(
+                'Die Obergrenze der Trainingsphase bleibt bestehen.',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 0),
+              child: const Text('Automatisch'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, selectedPercent),
+              child: const Text('Übernehmen'),
+            ),
+          ],
+        ),
+      ),
     );
-    for (final window in windows) {
-      if (time < window.end) {
-        final custom = _customSegmentAt(window.start);
-        return _heartRateRange(window.phase, custom?.segment).max;
-      }
-    }
-    return _heartRateRange(SpinningPhase.cooldown, null).max;
+    if (!mounted || newPercent == null) return;
+    final manual = newPercent == 0 ? null : newPercent;
+    widget.session.setManualHeartRateTargetPercent(manual);
+    setState(() => _liveManualHeartRatePercent = manual);
+    _updatePulseWarning();
   }
 
   void _updatePulseWarning() {
@@ -852,10 +883,19 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                             ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: _LiveValue(
-                                icon: Icons.favorite_outline,
-                                label: 'HF-Ziel',
-                                value: hfText,
+                              child: Column(
+                                children: [
+                                  _LiveValue(
+                                    icon: Icons.favorite_outline,
+                                    label: 'HF-Ziel',
+                                    value: hfText,
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: _editSessionHeartRateTarget,
+                                    icon: const Icon(Icons.tune, size: 16),
+                                    label: const Text('Anpassen'),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -872,20 +912,6 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                LiveHeartRateCurve(
-                  session: widget.session,
-                  baselinePercent: songMax ??
-                      _heartRateRange(currentPhase, custom?.segment).max,
-                  manualPercent: _liveManualHeartRatePercent,
-                  plannedPercentAt: _plannedHeartRatePercentAt,
-                  onManualPercentChanged: (percent) {
-                    if (!mounted) return;
-                    widget.session.setManualHeartRateTargetPercent(percent);
-                    setState(() => _liveManualHeartRatePercent = percent);
-                    _updatePulseWarning();
-                  },
                 ),
                 const SizedBox(height: 12),
                 StreamBuilder<HeartRateSensorState>(
@@ -1139,25 +1165,61 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                   },
                 ),
                 const SizedBox(height: 12),
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.music_note),
-                    title: Text(
-                      currentTrack?.title ?? 'Kein Titel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      currentTrack?.artist ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: currentTrack?.bpm == null
-                        ? null
-                        : Text(
-                            '${currentTrack!.bpm!.round()} BPM',
+                Builder(
+                  builder: (context) {
+                    final queue = widget.player.queue;
+                    final currentIndex = widget.player.currentIndex;
+                    final nextTrack = currentIndex >= 0 &&
+                            currentIndex + 1 < queue.length
+                        ? queue[currentIndex + 1]
+                        : null;
+                    Widget trackPreview(String label, Track? track) => Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                label,
+                                style: Theme.of(context).textTheme.labelMedium,
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                track?.title ?? 'Kein weiterer Titel',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              Text(
+                                track?.artist ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                track?.bpm == null
+                                    ? 'BPM —'
+                                    : '${track!.bpm!.round()} BPM',
+                                style: Theme.of(context).textTheme.labelLarge,
+                              ),
+                            ],
                           ),
-                  ),
+                        );
+                    return Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            trackPreview('Aktueller Titel', currentTrack),
+                            const SizedBox(width: 8),
+                            const Icon(Icons.arrow_forward, size: 17),
+                            const SizedBox(width: 8),
+                            trackPreview('Nächster Titel', nextTrack),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 12),
                 StreamBuilder<List<Track>>(
