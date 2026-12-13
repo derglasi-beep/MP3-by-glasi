@@ -485,9 +485,13 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     final override = widget.session.maxPercentForTrack(track);
     // A song-specific override may lower, but never raise, the active
     // phase's heart-rate limit (especially in Aufbau and Erholung).
-    final ceiling = override == null || override > range.max
+    final trackCeiling = override == null || override > range.max
         ? range.max
         : override;
+    final manual = widget.session.manualHeartRateTargetPercent;
+    final ceiling = manual == null || manual > trackCeiling
+        ? trackCeiling
+        : manual;
     final key = '${track?.id ?? ''}|${phase.start.inMilliseconds}|${ceiling}';
     if (_pulseTargetKey != key) {
       _pulseTargetKey = key;
@@ -873,10 +877,15 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                         _heartRateRange(currentPhase, custom?.segment);
                     final trackLimit =
                         widget.session.maxPercentForTrack(currentTrack);
-                    final effectiveLimit = trackLimit == null ||
+                    final trackCeiling = trackLimit == null ||
                             trackLimit > phaseTarget.max
                         ? phaseTarget.max
                         : trackLimit;
+                    final manual = widget.session.manualHeartRateTargetPercent;
+                    final effectiveLimit = manual == null ||
+                            manual > trackCeiling
+                        ? trackCeiling
+                        : manual;
                     final targetPercent = (
                       min: phaseTarget.min > effectiveLimit
                           ? effectiveLimit
