@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../services/spinning_activity_export_service.dart';
 import '../services/spinning_session_history_service.dart';
+import '../widgets/spinning_history_heart_rate_chart.dart';
 
 class SpinningHistoryScreen extends StatefulWidget {
   const SpinningHistoryScreen({super.key});
@@ -742,6 +743,12 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                       ),
                       const SizedBox(height: 14),
                     ],
+                    SpinningHistoryHeartRateChart(
+                      samples: entry.heartRateSamples,
+                      durationSeconds: entry.durationSeconds,
+                      averageHeartRate: entry.averageHeartRate,
+                    ),
+                    const SizedBox(height: 16),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
