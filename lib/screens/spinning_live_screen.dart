@@ -1635,7 +1635,7 @@ class _SessionHeartRateMiniChart extends StatelessWidget {
             maxHeartRate != null &&
             maxHeartRate > 0;
         final livePercent = validPulse
-            ? state.bpm! / maxHeartRate * 100
+            ? state.bpm! / maxHeartRate! * 100
             : null;
 
         return Column(
@@ -1717,8 +1717,8 @@ class _SessionHeartRateMiniPainter extends CustomPainter {
       return;
     }
     const inset = 7.0;
-    final width = (size.width - 2 * inset).clamp(1.0, double.infinity);
-    final height = (size.height - 2 * inset).clamp(1.0, double.infinity);
+    final width = (size.width - 2 * inset).clamp(1.0, double.infinity).toDouble();
+    final height = (size.height - 2 * inset).clamp(1.0, double.infinity).toDouble();
     final total = duration.inMilliseconds;
     double x(Duration t) => inset +
         (t.inMilliseconds / total).clamp(0.0, 1.0) * width;
