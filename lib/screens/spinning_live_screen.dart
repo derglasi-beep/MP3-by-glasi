@@ -1721,9 +1721,9 @@ class _SessionHeartRateMiniPainter extends CustomPainter {
     final height = (size.height - 2 * inset).clamp(1.0, double.infinity).toDouble();
     final total = duration.inMilliseconds;
     double x(Duration t) => inset +
-        (t.inMilliseconds / total).clamp(0.0, 1.0) * width;
+        (t.inMilliseconds / total).clamp(0.0, 1.0).toDouble() * width;
     double y(num percent) => inset + height *
-        (1 - ((percent - 40) / 60).clamp(0.0, 1.0));
+        (1 - ((percent - 40) / 60).clamp(0.0, 1.0).toDouble());
 
     final grid = Paint()..color = gridColor..strokeWidth = 1;
     for (final percent in [60, 80]) {
