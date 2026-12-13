@@ -1,0 +1,213 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'spinning_session_history_service.dart';
+
+/// Exports indoor cycling workout summaries without inventing GPS positions,
+/// cadence, distance, calories, or per-second heart-rate measurements.
+class SpinningActivityExportService {
+  static const _fitEpochUnixSeconds = 631065600; // 1989-12-31 00:00 UTC
+
+  String tcx(SpinningSessionHistoryEntry entry) {
+    final start = entry.startedAt.toUtc();
+    final duration = entry.durationSeconds < 0 ? 0 : entry.durationSeconds;
+    final id = start.toIso8601String();
+    final avgHr = entry.averageHeartRate;
+    final maxHr = entry.maxHeartRate;
+    final notes = [entry.name, entry.note]
+        .where((text) => text.trim().isNotEmpty)
+        .join(' — ');
+    final buffer = StringBuffer()
+      ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+      ..writeln('<TrainingCenterDatabase '
+          'xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" '
+          'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+          'xsi:schemaLocation="http://www.garmin.com/xmlschemas/'
+          'TrainingCenterDatabase/v2 '
+          'http://www.garmin.com/xmlschemas/TrainingCenterDatabasev2.xsd">')
+      ..writeln('  <Activities>')
+      ..writeln('    <Activity Sport="Biking">')
+      ..writeln('      <Id>$id</Id>')
+      ..writeln('      <Lap StartTime="$id">')
+      ..writeln('        <TotalTimeSeconds>$duration</TotalTimeSeconds>')
+      ..writeln('        <DistanceMeters>0.0</DistanceMeters>')
+      ..writeln('        <Intensity>Active</Intensity>')
+      ..writeln('        <TriggerMethod>Manual</TriggerMethod>');
+    if (avgHr != null && avgHr > 0) {
+      buffer.writeln(
+        '        <AverageHeartRateBpm><Value>$avgHr</Value></AverageHeartRateBpm>',
+      );
+    }
+    if (maxHr != null && maxHr > 0) {
+      buffer.writeln(
+        '        <MaximumHeartRateBpm><Value>$maxHr</Value></MaximumHeartRateBpm>',
+      );
+    }
+    // A summary-only TCX must not contain invented Trackpoints.
+    buffer.writeln('      </Lap>');
+    if (notes.isNotEmpty) {
+      buffer.writeln('      <Notes>${_xmlEscape(notes)}</Notes>');
+    }
+    buffer
+      ..writeln('      <Creator xsi:type="Application_t">')
+      ..writeln('        <Name>MP3 by Glasi</Name>')
+      ..writeln('        <Build><Version><VersionMajor>0</VersionMajor>'
+          '<VersionMinor>5</VersionMinor></Version></Build>')
+      ..writeln('        <LangID>de</LangID><PartNumber>MP3-GLASI</PartNumber>')
+      ..writeln('      </Creator>')
+      ..writeln('    </Activity>')
+      ..writeln('  </Activities>')
+      ..writeln('</TrainingCenterDatabase>');
+    return buffer.toString();
+  }
+
+  String _xmlEscape(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&apos;');
+
+  /// Writes a FIT Activity file with valid definitions, timestamp-only records,
+  /// start/stop events, lap/session summaries and CRC. Never synthesizes HR
+  /// samples; existing history stores only aggregate HR values.
+  Uint8List fit(SpinningSessionHistoryEntry entry) {
+    final duration = entry.durationSeconds < 0 ? 0 : entry.durationSeconds;
+    final start = _fitTime(entry.startedAt);
+    final end = start + duration;
+    final elapsedMillis = duration * 1000;
+    final bytes = BytesBuilder(copy: false);
+
+    void definition(int local, int global, List<({int num, int size, int type})> fields) {
+      bytes.add([0x40 | local, 0, 0, global & 255, (global >> 8) & 255,
+        fields.length]);
+      for (final field in fields) {
+        bytes.add([field.num, field.size, field.type]);
+      }
+    }
+
+    void data(int local, List<List<int>> fields) {
+      bytes.add([local]);
+      for (final field in fields) {
+        bytes.add(field);
+      }
+    }
+
+    List<int> u8(int value) => [value & 255];
+    List<int> u16(int value) => [value & 255, (value >> 8) & 255];
+    List<int> u32(int value) => [
+      value & 255, (value >> 8) & 255, (value >> 16) & 255,
+      (value >> 24) & 255,
+    ];
+    // Base types: enum=0, uint8=2, uint16=132, uint32=134.
+    // 0 file_id
+    definition(0, 0, [
+      (num: 0, size: 1, type: 0), // activity
+      (num: 1, size: 2, type: 132), // manufacturer: development
+      (num: 4, size: 4, type: 134), // creation time
+    ]);
+    data(0, [u8(4), u16(255), u32(start)]);
+
+    // 21 event: timer start
+    definition(1, 21, [
+      (num: 253, size: 4, type: 134),
+      (num: 0, size: 1, type: 0),
+      (num: 1, size: 1, type: 0),
+    ]);
+    data(1, [u32(start), u8(0), u8(0)]);
+
+    // Timestamp-only record markers encode genuine boundaries, not fake
+    // telemetry. FIT Activity files expect at least one Record message.
+    definition(2, 20, [(num: 253, size: 4, type: 134)]);
+    data(2, [u32(start)]);
+    if (duration > 0) data(2, [u32(end)]);
+
+    // 21 event: timer stop
+    data(1, [u32(end), u8(0), u8(1)]);
+
+    // 19 lap. Scaled uint32 durations are milliseconds.
+    final lapFields = <({int num, int size, int type})>[
+      (num: 253, size: 4, type: 134),
+      (num: 2, size: 4, type: 134),
+      (num: 7, size: 4, type: 134),
+      (num: 8, size: 4, type: 134),
+      (num: 0, size: 1, type: 0),
+      (num: 1, size: 1, type: 0),
+      (num: 15, size: 1, type: 2),
+      (num: 16, size: 1, type: 2),
+    ];
+    definition(3, 19, lapFields);
+    data(3, [
+      u32(end), u32(start), u32(elapsedMillis), u32(elapsedMillis),
+      u8(9), u8(1), // lap / stop
+      u8(_validHeartRate(entry.averageHeartRate)),
+      u8(_validHeartRate(entry.maxHeartRate)),
+    ]);
+
+    // 18 session: indoor cycling (sport=2, sub_sport=6)
+    definition(4, 18, [
+      (num: 253, size: 4, type: 134),
+      (num: 2, size: 4, type: 134),
+      (num: 7, size: 4, type: 134),
+      (num: 8, size: 4, type: 134),
+      (num: 5, size: 1, type: 0),
+      (num: 6, size: 1, type: 0),
+      (num: 0, size: 1, type: 0),
+      (num: 1, size: 1, type: 0),
+      (num: 16, size: 1, type: 2),
+      (num: 17, size: 1, type: 2),
+    ]);
+    data(4, [
+      u32(end), u32(start), u32(elapsedMillis), u32(elapsedMillis),
+      u8(2), u8(6), u8(8), u8(1), // cycling / indoor / session / stop
+      u8(_validHeartRate(entry.averageHeartRate)),
+      u8(_validHeartRate(entry.maxHeartRate)),
+    ]);
+
+    // 34 activity: total time and a single completed workout.
+    definition(5, 34, [
+      (num: 253, size: 4, type: 134),
+      (num: 0, size: 4, type: 134),
+      (num: 1, size: 2, type: 132),
+      (num: 2, size: 1, type: 0),
+      (num: 3, size: 1, type: 0),
+      (num: 4, size: 1, type: 0),
+    ]);
+    data(5, [u32(end), u32(elapsedMillis), u16(1), u8(26), u8(1), u8(0)]);
+
+    final dataBytes = bytes.toBytes();
+    final header = BytesBuilder()
+      ..add([14, 0x10, 0, 0])
+      ..add(u32(dataBytes.length))
+      ..add(ascii.encode('.FIT'));
+    final headerBytes = header.toBytes();
+    header.add(u16(_crc(headerBytes)));
+    final file = BytesBuilder()
+      ..add(header.toBytes())
+      ..add(dataBytes);
+    final fileBytes = file.toBytes();
+    file.add(u16(_crc(fileBytes)));
+    return file.toBytes();
+  }
+
+  int _validHeartRate(int? bpm) =>
+      bpm == null || bpm <= 0 || bpm >= 255 ? 255 : bpm;
+
+  int _fitTime(DateTime time) {
+    final seconds = time.toUtc().millisecondsSinceEpoch ~/ 1000 -
+        _fitEpochUnixSeconds;
+    return seconds < 0 ? 0 : seconds;
+  }
+
+  /// FIT SDK CRC-16, polynomial 0xA001 (reflected).
+  int _crc(List<int> data) {
+    var crc = 0;
+    for (final byte in data) {
+      crc ^= byte;
+      for (var bit = 0; bit < 8; bit++) {
+        crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xA001 : crc >> 1;
+      }
+    }
+    return crc & 0xFFFF;
+  }
+}
