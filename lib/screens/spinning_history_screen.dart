@@ -130,8 +130,6 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ['HF-Ziel ausgewertet', entry.targetMeasuredSeconds == null ? null : _duration(entry.targetMeasuredSeconds!)],
       [
         'HF Abdeckung %',
-        'Über HF-Ziel',
-        'HF-Ziel ausgewertet',
         entry.durationSeconds <= 0
             ? 0
             : (totalZoneSeconds / entry.durationSeconds * 100)
@@ -275,6 +273,8 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         'Max Puls % HFmax',
         'HF erfasst',
         'HF Abdeckung %',
+        'Über HF-Ziel',
+        'HF-Ziel ausgewertet',
         'Zone 1 Zeit',
         'Zone 1 %',
         'Zone 2 Zeit',
