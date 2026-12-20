@@ -333,4 +333,38 @@ void main() {
     expect(exporter.tcx(noHr), isNot(contains('HeartRateBpm')));
     expect(exporter.fit(noHr), isNotEmpty);
   });
+
+  test('paused workout preserves actual pulse timestamps and active duration', () {
+    final paused = SpinningSessionHistoryEntry(
+      id: 'paused',
+      startedAt: DateTime.utc(2026, 12, 20, 20),
+      durationSeconds: 120,
+      elapsedSeconds: 180,
+      averageHeartRate: 140,
+      maxHeartRate: 150,
+      configuredMaxHeartRate: 185,
+      zoneSeconds: const {},
+      tracks: const [],
+      completed: true,
+      heartRateSamples: const [
+        SpinningHeartRateSample(secondsFromStart: 10, bpm: 130,
+            wallSecondsFromStart: 10),
+        SpinningHeartRateSample(secondsFromStart: 90, bpm: 150,
+            wallSecondsFromStart: 150),
+      ],
+    );
+    final restored = SpinningSessionHistoryEntry.fromJson(paused.toJson());
+    expect(restored.totalElapsedSeconds, 180);
+    expect(restored.durationSeconds, 120);
+    expect(restored.heartRateSamples.last.exportSeconds, 150);
+    final tcx = exporter.tcx(restored);
+    expect(tcx, contains('<TotalTimeSeconds>120</TotalTimeSeconds>'));
+    expect(tcx, contains('2026-12-20T20:02:30.000Z'));
+    final messages = decodeFit(exporter.fit(restored));
+    final summary = messages.singleWhere((m) => m.global == 18);
+    expect(summary.fields[7], 180000);
+    expect(summary.fields[8], 120000);
+    expect(messages.where((m) => m.global == 20).last.fields[253],
+        summary.fields[2]! + 150);
+  });
 }

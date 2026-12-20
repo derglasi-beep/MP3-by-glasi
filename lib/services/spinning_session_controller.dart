@@ -73,7 +73,17 @@ class SpinningSessionController {
   StreamSubscription<Track?>? _trackSub;
   StreamSubscription<PlayerState>? _playerStateSub;
   Timer? _statsTimer;
-  final DateTime startedAt = DateTime.now();
+  final DateTime _createdAt = DateTime.now();
+  DateTime? _firstPlaybackAt;
+  DateTime? _finishedAt;
+  Duration _actualPlayback = Duration.zero;
+  DateTime get startedAt => _firstPlaybackAt ?? _createdAt;
+
+  void _startRunning() {
+    final now = DateTime.now();
+    _firstPlaybackAt ??= now;
+    _runningSince = now;
+  }
   final Set<String> _heardTrackIds = <String>{};
   final Map<String, Track> _heardTracks = <String, Track>{};
   final Map<int, int> _zoneSeconds = <int, int>{};
@@ -130,7 +140,7 @@ class SpinningSessionController {
       player.audio.playing,
       player.audio.processingState,
     )) {
-      _runningSince = DateTime.now();
+      _startRunning();
     }
 
     _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -164,7 +174,7 @@ class SpinningSessionController {
       _heartRateTotal += bpm;
       // Preserve actual sensor readings at most every 5 seconds to keep
       // historical FIT/TCX exports useful without unbounded data growth.
-      final sampleSeconds = elapsed.inSeconds;
+      final sampleSeconds = (_actualPlayback + now.difference(runningSince)).inSeconds;
       if (bpm < 255 &&
           (_pulseTimeline.isEmpty ||
               sampleSeconds - _pulseTimeline.last.secondsFromStart >= 5)) {
@@ -172,6 +182,7 @@ class SpinningSessionController {
           SpinningHeartRateSample(
             secondsFromStart: sampleSeconds,
             bpm: bpm,
+            wallSecondsFromStart: now.difference(startedAt).inSeconds,
           ),
         );
       }
@@ -206,7 +217,7 @@ class SpinningSessionController {
         // Song-controlled sessions may run past the planned duration.
         // Pausing and resuming must not permanently freeze that elapsed time.
         if (_runningSince == null) {
-          _runningSince = DateTime.now();
+          _startRunning();
         }
       } else {
         _commitRunningTime();
@@ -488,7 +499,11 @@ class SpinningSessionController {
   void _commitRunningTime() {
     final runningSince = _runningSince;
     if (runningSince == null) return;
-    _offset += DateTime.now().difference(runningSince);
+    final segment = DateTime.now().difference(runningSince);
+    if (!segment.isNegative) {
+      _offset += segment;
+      _actualPlayback += segment;
+    }
     _runningSince = null;
   }
 
@@ -526,7 +541,7 @@ class SpinningSessionController {
 
   Future<void> _saveHistory({required bool wasCompleted}) async {
     if (_historySaved) return;
-    final seconds = elapsed.inSeconds;
+    final seconds = _actualPlayback.inSeconds;
     if (seconds < 30) return;
 
     _historySaved = true;
@@ -548,6 +563,7 @@ class SpinningSessionController {
         id: startedAt.microsecondsSinceEpoch.toString(),
         startedAt: startedAt,
         durationSeconds: seconds,
+        elapsedSeconds: (_finishedAt ?? DateTime.now()).difference(startedAt).inSeconds,
         averageHeartRate: average,
         maxHeartRate: _heartRateMax,
         configuredMaxHeartRate: maxHeartRate,
@@ -573,7 +589,7 @@ class SpinningSessionController {
     if (position > _offset) _offset = position;
     _syncWindowToCurrentTrack();
     if (wasRunning && !ended && !completed) {
-      _runningSince = DateTime.now();
+      _startRunning();
     }
   }
 
@@ -590,6 +606,7 @@ class SpinningSessionController {
     if (completed || ended) return;
     _commitRunningTime();
     completed = true;
+    _finishedAt = DateTime.now();
     _releasePlayerControl();
     await player.pause();
     await _saveHistory(wasCompleted: true);
@@ -600,6 +617,7 @@ class SpinningSessionController {
     ended = true;
     _releasePlayerControl();
     _commitRunningTime();
+    _finishedAt ??= DateTime.now();
     await player.pause();
     await _saveHistory(wasCompleted: false);
   }

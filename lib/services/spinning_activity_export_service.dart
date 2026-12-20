@@ -81,14 +81,17 @@ class SpinningActivityExportService {
     final recorded = entry.heartRateSamples
         .where((sample) =>
             sample.secondsFromStart >= 0 &&
-            sample.secondsFromStart <= duration)
+            sample.secondsFromStart <= duration &&
+            sample.exportSeconds >= 0 &&
+            sample.exportSeconds <= entry.totalElapsedSeconds &&
+            sample.bpm > 0 && sample.bpm < 255)
         .toList()
       ..sort((a, b) => a.secondsFromStart.compareTo(b.secondsFromStart));
     if (recorded.isNotEmpty) {
       buffer.writeln('        <Track>');
       for (final sample in recorded) {
         final time = start
-            .add(Duration(seconds: sample.secondsFromStart))
+            .add(Duration(seconds: sample.exportSeconds))
             .toIso8601String();
         buffer
           ..writeln('          <Trackpoint>')
@@ -129,8 +132,10 @@ class SpinningActivityExportService {
   Uint8List fit(SpinningSessionHistoryEntry entry) {
     final duration = entry.durationSeconds < 0 ? 0 : entry.durationSeconds;
     final start = _fitTime(entry.startedAt);
-    final end = start + duration;
-    final elapsedMillis = duration * 1000;
+    final wallDuration = entry.totalElapsedSeconds.clamp(0, 4294967).toInt();
+    final end = start + wallDuration;
+    final elapsedMillis = wallDuration * 1000;
+    final timerMillis = duration * 1000;
     final bytes = BytesBuilder(copy: false);
 
     void definition(int local, int global, List<({int num, int size, int type})> fields) {
@@ -180,6 +185,8 @@ class SpinningActivityExportService {
         .where((sample) =>
             sample.secondsFromStart >= 0 &&
             sample.secondsFromStart <= duration &&
+            sample.exportSeconds >= 0 &&
+            sample.exportSeconds <= wallDuration &&
             sample.bpm > 0 &&
             sample.bpm < 255)
         .toList()
@@ -194,7 +201,7 @@ class SpinningActivityExportService {
         (num: 3, size: 1, type: 2), // recorded heart rate
       ]);
       for (final sample in samples) {
-        data(2, [u32(start + sample.secondsFromStart), u8(sample.bpm)]);
+        data(2, [u32(start + sample.exportSeconds), u8(sample.bpm)]);
       }
     }
 
@@ -214,7 +221,7 @@ class SpinningActivityExportService {
     ];
     definition(3, 19, lapFields);
     data(3, [
-      u32(end), u32(start), u32(elapsedMillis), u32(elapsedMillis),
+      u32(end), u32(start), u32(elapsedMillis), u32(timerMillis),
       u8(9), u8(1), // lap / stop
       u8(_validHeartRate(entry.averageHeartRate)),
       u8(_validHeartRate(entry.maxHeartRate)),
@@ -250,7 +257,7 @@ class SpinningActivityExportService {
       if (hasZones) (num: 65, size: 24, type: 134),
     ]);
     data(4, [
-      u32(end), u32(start), u32(elapsedMillis), u32(elapsedMillis),
+      u32(end), u32(start), u32(elapsedMillis), u32(timerMillis),
       u8(2), u8(6), u8(8), u8(1), // cycling / indoor / session / stop
       u8(_validHeartRate(entry.averageHeartRate)),
       u8(_validHeartRate(entry.maxHeartRate)),
@@ -292,7 +299,7 @@ class SpinningActivityExportService {
       (num: 4, size: 1, type: 0),
     ]);
     // Activity type=manual (0), event=activity (26), event_type=stop (1).
-    data(5, [u32(end), u32(elapsedMillis), u16(1), u8(0), u8(26), u8(1)]);
+    data(5, [u32(end), u32(timerMillis), u16(1), u8(0), u8(26), u8(1)]);
 
     final dataBytes = bytes.toBytes();
     final header = BytesBuilder()

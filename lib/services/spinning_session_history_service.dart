@@ -6,6 +6,10 @@ class SpinningSessionHistoryEntry {
   final String id;
   final DateTime startedAt;
   final int durationSeconds;
+  // Wall-clock span including interruptions; null for older recordings.
+  final int? elapsedSeconds;
+  int get totalElapsedSeconds => (elapsedSeconds ?? durationSeconds) < durationSeconds
+      ? durationSeconds : (elapsedSeconds ?? durationSeconds);
   final int? averageHeartRate;
   final int? maxHeartRate;
   final int? configuredMaxHeartRate;
@@ -23,6 +27,7 @@ class SpinningSessionHistoryEntry {
     required this.id,
     required this.startedAt,
     required this.durationSeconds,
+    this.elapsedSeconds,
     required this.averageHeartRate,
     required this.maxHeartRate,
     required this.configuredMaxHeartRate,
@@ -69,7 +74,7 @@ class SpinningSessionHistoryEntry {
             Map<String, dynamic>.from(item),
           );
           if (sample != null) pulseSamples.add(sample);
-        } else if (item is List && item.length == 2) {
+        } else if (item is List && (item.length == 2 || item.length == 3)) {
           // Compact format for new recordings: [elapsedSeconds, bpm].
           // Legacy recordings with named JSON fields remain readable.
           final seconds = item[0];
@@ -79,6 +84,7 @@ class SpinningSessionHistoryEntry {
             pulseSamples.add(SpinningHeartRateSample(
               secondsFromStart: seconds,
               bpm: bpm,
+              wallSecondsFromStart: item.length == 3 && item[2] is int && (item[2] as int) >= 0 ? item[2] as int : null,
             ));
           }
         }
@@ -92,6 +98,7 @@ class SpinningSessionHistoryEntry {
               DateTime.fromMillisecondsSinceEpoch(0),
       durationSeconds:
           (json['durationSeconds'] as num?)?.toInt() ?? 0,
+      elapsedSeconds: (json['elapsedSeconds'] as num?)?.toInt(),
       averageHeartRate:
           (json['averageHeartRate'] as num?)?.toInt(),
       maxHeartRate: (json['maxHeartRate'] as num?)?.toInt(),
@@ -112,6 +119,7 @@ class SpinningSessionHistoryEntry {
         'id': id,
         'startedAt': startedAt.toIso8601String(),
         'durationSeconds': durationSeconds,
+        if (elapsedSeconds != null) 'elapsedSeconds': elapsedSeconds,
         'averageHeartRate': averageHeartRate,
         'maxHeartRate': maxHeartRate,
         'configuredMaxHeartRate': configuredMaxHeartRate,
@@ -126,7 +134,7 @@ class SpinningSessionHistoryEntry {
         // Old snapshots still load through the Map branch above.
         'heartRateSamples': [
           for (final sample in heartRateSamples)
-            [sample.secondsFromStart, sample.bpm],
+            [sample.secondsFromStart, sample.bpm, if (sample.wallSecondsFromStart != null) sample.wallSecondsFromStart],
         ],
         'completed': completed,
         'name': name,
@@ -138,10 +146,13 @@ class SpinningSessionHistoryEntry {
 class SpinningHeartRateSample {
   final int secondsFromStart;
   final int bpm;
+  final int? wallSecondsFromStart;
+  int get exportSeconds => wallSecondsFromStart ?? secondsFromStart;
 
   const SpinningHeartRateSample({
     required this.secondsFromStart,
     required this.bpm,
+    this.wallSecondsFromStart,
   });
 
   static SpinningHeartRateSample? fromJson(Map<String, dynamic> json) {
@@ -277,6 +288,7 @@ class SpinningSessionHistoryService {
                 id: entry.id,
                 startedAt: entry.startedAt,
                 durationSeconds: entry.durationSeconds,
+                elapsedSeconds: entry.elapsedSeconds,
                 averageHeartRate: entry.averageHeartRate,
                 maxHeartRate: entry.maxHeartRate,
                 configuredMaxHeartRate: entry.configuredMaxHeartRate,
