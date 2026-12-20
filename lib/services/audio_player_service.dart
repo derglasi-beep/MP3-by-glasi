@@ -78,6 +78,7 @@ class AudioPlayerService {
   double _fadeGain = 1;
   double _outgoingGain = 0;
   AudioPlayer? _outgoingFadePlayer;
+  bool _incomingSourceReady = false;
   int _fadeRevision = 0;
   double _preamp = 0;
   double _bass = 0;
@@ -481,21 +482,40 @@ class AudioPlayerService {
   }
 
   Future<void> pause() async {
+    ++_navigationRevision;
     final incoming = _outgoingFadePlayer;
+    if (incoming != null && !_incomingSourceReady) {
+      // Cancel a pending source load before adopting the other deck.
+      // Reload the selected title on the current deck, but stay paused.
+      final revision = ++_fadeRevision;
+      await audio.pause();
+      if (revision != _fadeRevision) return;
+      await _stopOutgoingFade();
+      if (revision != _fadeRevision) return;
+      _fadeGain = 1;
+      await _applyEffectiveVolume();
+      if (revision != _fadeRevision) return;
+      await _load();
+      return;
+    }
     if (incoming != null) {
       // The selected track already plays on the incoming deck. Preserve its
       // exact position when Pause interrupts the blend; otherwise resuming
       // would play the old deck under the new track's title.
       ++_fadeRevision;
       final outgoing = audio;
+      final revision = _fadeRevision;
       _outgoingFadePlayer = null;
+      _incomingSourceReady = false;
       _outgoingGain = 0;
       _fadeGain = 1;
       _activateDeck(incoming);
-      await incoming.pause();
-      await outgoing.pause();
+      await Future.wait([incoming.pause(), outgoing.pause()]);
+      if (revision != _fadeRevision) return;
       await outgoing.stop();
+      if (revision != _fadeRevision) return;
       await _applyEffectiveVolume();
+      await _persistCrossfadeSelection();
       return;
     }
     await _resetFade();
@@ -505,6 +525,7 @@ class AudioPlayerService {
   // AudioService and Bluetooth stop must cancel both decks. Stopping only
   // the active deck could leave the incoming track audible mid-crossfade.
   Future<void> stop() async {
+    ++_navigationRevision;
     await _resetFade();
     await audio.stop();
   }
@@ -538,6 +559,7 @@ class AudioPlayerService {
   Future<void> _stopOutgoingFade() async {
     final outgoing = _outgoingFadePlayer;
     _outgoingFadePlayer = null;
+    _incomingSourceReady = false;
     _outgoingGain = 0;
     if (outgoing == null || identical(outgoing, audio)) return;
     // Decks are reused. Never dispose a deck that may become active later.
@@ -595,6 +617,7 @@ class AudioPlayerService {
     var committed = false;
     try {
       _outgoingFadePlayer = incoming;
+      _incomingSourceReady = false;
       _outgoingGain = 0;
       await incoming.stop();
       await incoming.setVolume(0);
@@ -603,6 +626,7 @@ class AudioPlayerService {
       if (incomingTrack == null) return;
       await incoming.setFilePath(incomingTrack.path);
       if (revision != _fadeRevision) return;
+      _incomingSourceReady = true;
 
       // Each Android deck has its own session and equalizer. Configure it
       // before making the incoming song audible.
@@ -655,17 +679,22 @@ class AudioPlayerService {
       // CRITICAL: the incoming song must NEVER be reloaded or sought after
       // being faded in. Simply make its already-running deck the active one.
       _outgoingFadePlayer = null;
+      _incomingSourceReady = false;
       _outgoingGain = 0;
       _fadeGain = 1;
       _activateDeck(incoming);
       committed = true;
+      _automaticCrossfadeTriggeredIndex = null;
       await _applyEffectiveVolume();
       if (kDebugMode) {
         debugPrint('[Crossfade] deck swapped at ${audio.position.inMilliseconds}ms '
             '(no reload / no seek)');
       }
       // The retired deck can now be reused for the following transition.
+      if (revision != _fadeRevision) return;
       await outgoing.stop();
+      if (revision != _fadeRevision) return;
+      await _persistCrossfadeSelection();
     } catch (error) {
       if (revision == _fadeRevision) {
         _publishError(error, fallback: 'Überblendung fehlgeschlagen.');
@@ -677,6 +706,17 @@ class AudioPlayerService {
         if (!committed) await _stopOutgoingFade();
         await _applyEffectiveVolume();
       }
+    }
+  }
+
+  Future<void> _persistCrossfadeSelection() async {
+    final track = currentTrack;
+    if (track == null) return;
+    try {
+      await _settings.setLastTrackId(track.id);
+    } catch (error) {
+      // A settings failure must not invalidate an already audible track.
+      debugPrint('[Crossfade] Could not persist selected track: $error');
     }
   }
 
