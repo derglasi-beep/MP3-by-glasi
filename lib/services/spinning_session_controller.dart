@@ -49,6 +49,22 @@ class SpinningSessionController {
     ProcessingState state,
   ) => playing && state == ProcessingState.ready;
 
+  /// Reject readings that predate the current playback interval, are stale,
+  /// future-dated, or outside the valid FIT heart-rate byte range.
+  static bool isUsableHeartRate({
+    required int? bpm,
+    required DateTime? measuredAt,
+    required DateTime now,
+    required DateTime runningSince,
+  }) =>
+      bpm != null &&
+      bpm > 0 &&
+      bpm < 255 &&
+      measuredAt != null &&
+      !measuredAt.isBefore(runningSince) &&
+      !measuredAt.isAfter(now) &&
+      now.difference(measuredAt) <= const Duration(seconds: 4);
+
   Duration _offset = Duration.zero;
   DateTime? _runningSince;
   late final List<SpinningPhaseWindow> _phaseWindows;
@@ -131,13 +147,16 @@ class SpinningSessionController {
       final bpm = sensorState.bpm;
       final measuredAt = sensorState.measuredAt;
       final now = DateTime.now();
-      final measurementIsFresh = measuredAt != null &&
-          !measuredAt.isAfter(now) &&
-          now.difference(measuredAt) <= const Duration(seconds: 4);
-      if (sensorState.status != HeartRateSensorStatus.connected ||
+      final runningSince = _runningSince;
+      if (runningSince == null ||
+          sensorState.status != HeartRateSensorStatus.connected ||
           bpm == null ||
-          bpm <= 0 ||
-          !measurementIsFresh) {
+          !isUsableHeartRate(
+            bpm: bpm,
+            measuredAt: measuredAt,
+            now: now,
+            runningSince: runningSince,
+          )) {
         return;
       }
 
