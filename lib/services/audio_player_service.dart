@@ -1033,6 +1033,15 @@ class AudioPlayerService {
     return candidates.first;
   }
 
+  /// Never retry a failed queue position indefinitely, even if a timed
+  /// session requests a repeat of its final song.
+  static bool canAttemptSessionTarget(
+    int? target, int queueLength, Set<int> attempted,
+  ) => target != null &&
+      target >= 0 &&
+      target < queueLength &&
+      !attempted.contains(target);
+
   Future<void> next({bool fromCompletion = false}) async {
     if (queue.isEmpty) return;
     _navigationRevision++;
@@ -1045,20 +1054,34 @@ class AudioPlayerService {
       var target = sessionNext(currentIndex);
       // Preserve the session's exact next-track order and only crossfade
       // when playback is ongoing. A completed deck cannot overlap.
-      while (target != null && target >= 0 && target < queue.length) {
+      final attempted = <int>{};
+      final navigation = _navigationRevision;
+      while (target != null &&
+          canAttemptSessionTarget(target, queue.length, attempted)) {
+        attempted.add(target);
         currentIndex = target;
         try {
           await _loadAndStart(
-            fading: !fromCompletion && audio.playing,
+            // After a failed transition, use a direct load rather than
+            // starting another overlap from a potentially invalid deck.
+            fading: attempted.length == 1 && !fromCompletion && audio.playing,
             outgoingTrack: outgoingTrack,
           );
           _publishQueue();
           return;
         } catch (_) {
-          // A missing file should not abort the workout; try the immediate
-          // successor as determined by the session controller.
+          if (navigation != _navigationRevision) return;
+          // Try the immediate successor, but never retry a failed position.
           target = sessionNext(currentIndex);
         }
+      }
+      if (attempted.isNotEmpty && navigation == _navigationRevision) {
+        await pause();
+        _publishQueue();
+        _publishError(
+          StateError('Kein weiterer abspielbarer Session-Titel verfügbar.'),
+          fallback: 'Session-Titel konnte nicht geladen werden.',
+        );
       }
       return;
     }
