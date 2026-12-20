@@ -365,7 +365,13 @@ class SpinningPlaylistService {
       }
     }
 
-    for (final block in blocks) {
+    bool eligibleFor(Track track, SpinningPhase phase) {
+      final allowed = phaseEligibility[track.id];
+      return allowed == null || allowed.isEmpty || allowed.contains(phase);
+    }
+
+    for (var blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
+      final block = blocks[blockIndex];
       final intervalRecovery =
           intervalSongMode && block.phase == SpinningPhase.recovery;
       var firstInBlock = true;
@@ -457,6 +463,37 @@ class SpinningPlaylistService {
             }
           }
           if (candidates.isEmpty) break;
+
+          // Preserve scarce unused songs for later phases. In particular,
+          // a flexible song must not be consumed by Warm-up when it is
+          // the only remaining candidate for Aufbau or Cool-down.
+          // Prefer the best remaining option rather than dropping the
+          // current block if every candidate is needed later.
+          if (!intervalRecovery && candidates.length > 1) {
+            final reservedIds = <String>{};
+            final futurePhases = blocks
+                .skip(blockIndex + 1)
+                .map((future) => future.phase)
+                .where((phase) =>
+                    phase != block.phase &&
+                    !(intervalSongMode &&
+                        phase == SpinningPhase.recovery &&
+                        intervalRecoveryTrack != null))
+                .toSet();
+            for (final futurePhase in futurePhases) {
+              final alternatives = usable.where((track) =>
+                  !used.contains(track.id) &&
+                  !(intervalSongMode &&
+                      track.id == intervalRecoveryTrack?.id) &&
+                  eligibleFor(track, futurePhase)).toList();
+              if (alternatives.length == 1) {
+                reservedIds.add(alternatives.single.id);
+              }
+            }
+            final unreserved = candidates.where((track) =>
+                !reservedIds.contains(track.id)).toList();
+            if (unreserved.isNotEmpty) candidates = unreserved;
+          }
 
           if (intervalRecovery) {
             // Prefer a short, reliably repeatable song for recovery.

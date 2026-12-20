@@ -178,6 +178,54 @@ void main() {
     }
   });
 
+  test('reserves the only flexible song for later eligible phases', () {
+    const warm = Track(
+      id: 'warm-only', path: '/fake/warm.mp3', title: 'Warm',
+      bpm: 105, duration: Duration(minutes: 3),
+    );
+    const flexible = Track(
+      id: 'flexible', path: '/fake/flexible.mp3', title: 'Flexible',
+      bpm: 105, duration: Duration(minutes: 3),
+    );
+    const peak = Track(
+      id: 'peak-only', path: '/fake/peak.mp3', title: 'Peak',
+      bpm: 150, duration: Duration(minutes: 3),
+    );
+    final eligibility = <String, Set<SpinningPhase>>{
+      warm.id: {SpinningPhase.warmup},
+      flexible.id: {SpinningPhase.warmup, SpinningPhase.build,
+          SpinningPhase.cooldown},
+      peak.id: {SpinningPhase.peak},
+    };
+    const phases = [
+      SpinningPhase.warmup, SpinningPhase.build,
+      SpinningPhase.peak, SpinningPhase.cooldown,
+    ];
+    final curve = [
+      for (var i = 0; i < phases.length; i++)
+        SpinningCurvePoint(
+          position: Duration(minutes: i * 3),
+          targetBpm: i == 2 ? 150 : 105,
+          phase: phases[i], tolerance: 7,
+        ),
+    ];
+    for (var attempt = 0; attempt < 20; attempt++) {
+      final plan = SpinningPlaylistService().build(
+        library: [warm, flexible, peak],
+        duration: const Duration(minutes: 12),
+        phaseEligibility: eligibility,
+        curveOverride: curve,
+      );
+      expect(plan.selections.map((s) => s.phase), orderedEquals(phases));
+      expect(plan.selections.first.track.id, warm.id);
+      expect(plan.selections[1].track.id, flexible.id);
+      expect(plan.selections.last.track.id, flexible.id);
+      for (final selection in plan.selections) {
+        expect(eligibility[selection.track.id], contains(selection.phase));
+      }
+    }
+  });
+
   test('interval mode alternates effort and recovery without losing blocks', () {
     final library = [
       for (var index = 0; index < 45; index++)
