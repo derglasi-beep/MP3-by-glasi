@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../services/spinning_activity_export_service.dart';
+import '../services/spinning_period_stats.dart';
 import '../services/spinning_session_history_service.dart';
 import '../widgets/spinning_history_heart_rate_chart.dart';
 
@@ -592,7 +593,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
 
           return ListView.separated(
             padding: const EdgeInsets.all(14),
-            itemCount: entries.length + 3,
+            itemCount: entries.length + 4,
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (_, index) {
               if (index == 0) {
@@ -618,6 +619,9 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
               }
 
               if (index == 2) {
+                return _PeriodComparisonCard(entries: entries, durationText: _duration);
+              }
+              if (index == 3) {
                 return SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
@@ -630,7 +634,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                 );
               }
 
-              final entry = entries[index - 3];
+              final entry = entries[index - 4];
               final totalZoneSeconds = entry.zoneSeconds.values
                   .fold<int>(0, (sum, value) => sum + value);
               final dominantZone = _dominantZone(entry.zoneSeconds);
@@ -1139,6 +1143,64 @@ class _ZoneRow extends StatelessWidget {
           child: Text(durationText, textAlign: TextAlign.right),
         ),
       ],
+    );
+  }
+}
+
+class _PeriodComparisonCard extends StatelessWidget {
+  final List<SpinningSessionHistoryEntry> entries;
+  final String Function(int) durationText;
+  const _PeriodComparisonCard({
+    required this.entries, required this.durationText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    Widget column(String label, SpinningPeriodStats stats) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.labelMedium),
+            Text('${stats.sessionCount} Sessions',
+                style: Theme.of(context).textTheme.titleMedium),
+            Text('Aktiv: ${durationText(stats.activeSeconds)}'),
+            Text('${stats.completedCount} abgeschlossen'),
+            Text(stats.averageHeartRate == null
+                ? 'Ø Puls: —'
+                : 'Ø Puls: ${stats.averageHeartRate} bpm'),
+          ],
+        ),
+      ),
+    );
+    Widget comparison(String title, SpinningPeriodComparison stats) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleSmall),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          column('Aktuell', stats.current),
+          column('Vorheriger Zeitraum', stats.previous),
+        ]),
+      ],
+    );
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.calendar_month_outlined),
+        title: const Text('Wochen- und Monatsvergleich'),
+        subtitle: const Text('Gespeicherte Trainings'),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        children: [
+          comparison('Kalenderwoche (Mo–So)',
+              SpinningPeriodComparison.week(entries, now)),
+          const Divider(),
+          comparison('Kalendermonat',
+              SpinningPeriodComparison.month(entries, now)),
+          const Text('Laufende Zeiträume sind noch unvollständig. '
+              'Zuordnung nach Trainingsbeginn. Ø Puls nach erfasster HF-Zonenzeit gewichtet.'),
+        ],
+      ),
     );
   }
 }
