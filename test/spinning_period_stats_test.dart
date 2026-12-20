@@ -48,4 +48,23 @@ void main() {
     expect(stats.current.activeSeconds, 0);
     expect(stats.current.averageHeartRate, isNull);
   });
+
+  test('weekly history includes eight ordered weeks and missing pulse gaps', () {
+    final weeks = SpinningWeeklyStats.recent([
+      session(DateTime(2026, 10, 25), 999),
+      session(DateTime(2026, 10, 26), 600),
+      session(DateTime(2026, 12, 14), 1800, bpm: 142, recorded: 1200),
+      session(DateTime(2026, 12, 21), 999),
+    ], DateTime(2026, 12, 20));
+    expect(weeks.length, 8);
+    expect(weeks.first.start, DateTime(2026, 10, 26));
+    expect(weeks.last.start, DateTime(2026, 12, 14));
+    expect(weeks.first.stats.activeSeconds, 600);
+    expect(weeks.first.stats.averageHeartRate, isNull);
+    expect(weeks[1].stats.sessionCount, 0);
+    expect(weeks[1].stats.averageHeartRate, isNull);
+    expect(weeks.last.stats.activeSeconds, 1800);
+    expect(weeks.last.stats.averageHeartRate, 142);
+  });
+
 }

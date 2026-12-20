@@ -74,3 +74,26 @@ class SpinningPeriodComparison {
     );
   }
 }
+
+class SpinningWeeklyStats {
+  final DateTime start;
+  final SpinningPeriodStats stats;
+  const SpinningWeeklyStats(this.start, this.stats);
+
+  /// Oldest first, including empty weeks and the current calendar week.
+  static List<SpinningWeeklyStats> recent(
+    Iterable<SpinningSessionHistoryEntry> entries, DateTime now,
+  ) {
+    final local = now.toLocal();
+    final monday = DateTime(local.year, local.month,
+        local.day - local.weekday + DateTime.monday);
+    final result = <SpinningWeeklyStats>[];
+    for (var offset = 7; offset >= 0; offset--) {
+      final start = DateTime(monday.year, monday.month, monday.day - offset * 7);
+      final end = DateTime(start.year, start.month, start.day + 7);
+      result.add(SpinningWeeklyStats(start,
+          SpinningPeriodStats.between(entries, start, end)));
+    }
+    return result;
+  }
+}

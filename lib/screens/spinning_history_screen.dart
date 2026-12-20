@@ -1197,10 +1197,102 @@ class _PeriodComparisonCard extends StatelessWidget {
           const Divider(),
           comparison('Kalendermonat',
               SpinningPeriodComparison.month(entries, now)),
+          const Divider(),
+          _WeeklyHistoryChart(
+            weeks: SpinningWeeklyStats.recent(entries, now),
+            durationText: durationText,
+          ),
           const Text('Laufende Zeiträume sind noch unvollständig. '
               'Zuordnung nach Trainingsbeginn. Ø Puls nach erfasster HF-Zonenzeit gewichtet.'),
         ],
       ),
+    );
+  }
+}
+
+
+/// Bars have a common zero baseline per metric. Unknown pulse is not zero.
+class _WeeklyHistoryChart extends StatefulWidget {
+  final List<SpinningWeeklyStats> weeks;
+  final String Function(int) durationText;
+  const _WeeklyHistoryChart({required this.weeks, required this.durationText});
+
+  @override
+  State<_WeeklyHistoryChart> createState() => _WeeklyHistoryChartState();
+}
+
+class _WeeklyHistoryChartState extends State<_WeeklyHistoryChart> {
+  int _metric = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    int? value(SpinningWeeklyStats week) => switch (_metric) {
+      0 => week.stats.activeSeconds,
+      1 => week.stats.sessionCount,
+      _ => week.stats.averageHeartRate,
+    };
+    String format(int? number) => number == null
+        ? '—'
+        : switch (_metric) {
+            0 => widget.durationText(number),
+            1 => number.toString(),
+            _ => '$number bpm',
+          };
+    final values = widget.weeks.map(value).toList(growable: false);
+    final maximum = values.fold<int>(1, (max, number) =>
+        number != null && number > max ? number : max);
+    String dateLabel(DateTime date) =>
+        '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Trainingsentwicklung · 8 Wochen', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final (index, label) in ['Trainingszeit', 'Sessions', 'Ø Puls'].indexed)
+              ChoiceChip(
+                label: Text(label),
+                selected: _metric == index,
+                onSelected: (_) => setState(() => _metric = index),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < widget.weeks.length; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              children: [
+                SizedBox(width: 56, child: Text(dateLabel(widget.weeks[i].start),
+                    style: theme.textTheme.bodySmall)),
+                Expanded(
+                  child: Semantics(
+                    label: '${dateLabel(widget.weeks[i].start)}: ${format(values[i])}',
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        minHeight: 12,
+                        value: (values[i] ?? 0) / maximum,
+                        color: i == widget.weeks.length - 1
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.secondary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(width: 76, child: Text(format(values[i]),
+                    textAlign: TextAlign.end, style: theme.textTheme.bodySmall)),
+              ],
+            ),
+          ),
+        const Text('Letzte Zeile: laufende Woche. — = kein auswertbarer Puls.'),
+        const SizedBox(height: 8),
+      ],
     );
   }
 }
