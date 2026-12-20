@@ -77,12 +77,16 @@ class SpinningSessionController {
   DateTime? _firstPlaybackAt;
   DateTime? _finishedAt;
   Duration _actualPlayback = Duration.zero;
+  final List<int> _timerTransitions = [];
   DateTime get startedAt => _firstPlaybackAt ?? _createdAt;
 
-  void _startRunning() {
+  void _startRunning({bool recordTransition = true}) {
     final now = DateTime.now();
     _firstPlaybackAt ??= now;
     _runningSince = now;
+    if (recordTransition) {
+      _timerTransitions.add(now.difference(startedAt).inSeconds);
+    }
   }
   final Set<String> _heardTrackIds = <String>{};
   final Map<String, Track> _heardTracks = <String, Track>{};
@@ -496,10 +500,14 @@ class SpinningSessionController {
       currentPhaseWindow.nextPhase != null &&
       phaseRemaining == Duration.zero;
 
-  void _commitRunningTime() {
+  void _commitRunningTime({bool recordTransition = true}) {
     final runningSince = _runningSince;
     if (runningSince == null) return;
-    final segment = DateTime.now().difference(runningSince);
+    final now = DateTime.now();
+    final segment = now.difference(runningSince);
+    if (recordTransition) {
+      _timerTransitions.add(now.difference(startedAt).inSeconds);
+    }
     if (!segment.isNegative) {
       _offset += segment;
       _actualPlayback += segment;
@@ -563,6 +571,7 @@ class SpinningSessionController {
         id: startedAt.microsecondsSinceEpoch.toString(),
         startedAt: startedAt,
         durationSeconds: seconds,
+        timerTransitions: List.unmodifiable(_timerTransitions),
         elapsedSeconds: (_finishedAt ?? DateTime.now()).difference(startedAt).inSeconds,
         averageHeartRate: average,
         maxHeartRate: _heartRateMax,
@@ -584,12 +593,12 @@ class SpinningSessionController {
     final wasRunning = isRunning;
     // Preserve all music playback time already accumulated. Clearing the
     // running timestamp first silently discarded the current running segment.
-    _commitRunningTime();
+    _commitRunningTime(recordTransition: !wasRunning);
     // A manual phase skip can only move time forward.
     if (position > _offset) _offset = position;
     _syncWindowToCurrentTrack();
     if (wasRunning && !ended && !completed) {
-      _startRunning();
+      _startRunning(recordTransition: false);
     }
   }
 

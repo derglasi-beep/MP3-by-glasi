@@ -340,6 +340,7 @@ void main() {
       startedAt: DateTime.utc(2026, 12, 20, 20),
       durationSeconds: 120,
       elapsedSeconds: 180,
+      timerTransitions: const [0, 60, 120, 180],
       averageHeartRate: 140,
       maxHeartRate: 150,
       configuredMaxHeartRate: 185,
@@ -355,12 +356,19 @@ void main() {
     );
     final restored = SpinningSessionHistoryEntry.fromJson(paused.toJson());
     expect(restored.totalElapsedSeconds, 180);
+    expect(restored.pauseSeconds, 60);
+    expect(restored.timerTransitions, [0, 60, 120, 180]);
+    expect(entry.pauseSeconds, isNull);
     expect(restored.durationSeconds, 120);
     expect(restored.heartRateSamples.last.exportSeconds, 150);
     final tcx = exporter.tcx(restored);
     expect(tcx, contains('<TotalTimeSeconds>120</TotalTimeSeconds>'));
     expect(tcx, contains('2026-12-20T20:02:30.000Z'));
     final messages = decodeFit(exporter.fit(restored));
+    final events = messages.where((m) => m.global == 21).toList();
+    expect(events.map((m) => m.fields[1]).toList(), [0, 1, 0, 1]);
+    final start = events.first.fields[253]!;
+    expect(events.map((m) => m.fields[253]! - start).toList(), [0, 60, 120, 180]);
     final summary = messages.singleWhere((m) => m.global == 18);
     expect(summary.fields[7], 180000);
     expect(summary.fields[8], 120000);

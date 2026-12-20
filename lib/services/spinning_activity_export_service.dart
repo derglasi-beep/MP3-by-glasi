@@ -177,7 +177,24 @@ class SpinningActivityExportService {
       (num: 0, size: 1, type: 0),
       (num: 1, size: 1, type: 0),
     ]);
-    data(1, [u32(start), u8(0), u8(0)]);
+    // Older sessions have no exact interruption timestamps. Do not infer them.
+    final transitions = entry.timerTransitions;
+    final validTransitions = transitions.length >= 2 &&
+        transitions.length.isEven &&
+        transitions.first == 0 &&
+        transitions.last <= wallDuration &&
+        List.generate(transitions.length - 1, (i) => i)
+            .every((i) => transitions[i] <= transitions[i + 1]);
+    final timerEvents = validTransitions ? transitions : [0, wallDuration];
+    var nextEvent = 0;
+    void emitEventsThrough(int seconds) {
+      while (nextEvent < timerEvents.length && timerEvents[nextEvent] <= seconds) {
+        data(1, [u32(start + timerEvents[nextEvent]), u8(0),
+          u8(nextEvent.isEven ? 0 : 1)]);
+        nextEvent++;
+      }
+    }
+    emitEventsThrough(0);
 
     // FIT Activity files expect Record messages. Only attach actual HR
     // samples when they were recorded; old sessions get time markers only.
@@ -194,6 +211,7 @@ class SpinningActivityExportService {
     if (samples.isEmpty) {
       definition(2, 20, [(num: 253, size: 4, type: 134)]);
       data(2, [u32(start)]);
+      emitEventsThrough(wallDuration);
       if (duration > 0) data(2, [u32(end)]);
     } else {
       definition(2, 20, [
@@ -201,12 +219,13 @@ class SpinningActivityExportService {
         (num: 3, size: 1, type: 2), // recorded heart rate
       ]);
       for (final sample in samples) {
+        emitEventsThrough(sample.exportSeconds);
         data(2, [u32(start + sample.exportSeconds), u8(sample.bpm)]);
       }
     }
 
-    // 21 event: timer stop
-    data(1, [u32(end), u8(0), u8(1)]);
+    // Flush remaining actual timer transitions before lap/session summaries.
+    emitEventsThrough(wallDuration);
 
     // 19 lap. Scaled uint32 durations are milliseconds.
     final lapFields = <({int num, int size, int type})>[

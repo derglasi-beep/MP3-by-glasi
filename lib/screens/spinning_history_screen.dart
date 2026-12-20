@@ -101,6 +101,10 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ['Notiz', entry.note],
       ['Status', entry.completed ? 'abgeschlossen' : 'beendet'],
       ['Dauer', _duration(entry.durationSeconds)],
+      if (entry.pauseSeconds != null) ...[
+        ['Gesamtdauer', _duration(entry.totalElapsedSeconds)],
+        ['Unterbrechungen', _duration(entry.pauseSeconds!)],
+      ],
       ['HFmax', entry.configuredMaxHeartRate],
       ['Ø Puls bpm', entry.averageHeartRate],
       [
@@ -697,9 +701,21 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                       children: [
                         _SummaryChip(
                           icon: Icons.timer_outlined,
-                          label: 'Dauer',
+                          label: 'Aktiv',
                           value: _duration(entry.durationSeconds),
                         ),
+                        if (entry.pauseSeconds != null) ...[
+                          _SummaryChip(
+                            icon: Icons.schedule,
+                            label: 'Gesamt',
+                            value: _duration(entry.totalElapsedSeconds),
+                          ),
+                          _SummaryChip(
+                            icon: Icons.pause_circle_outline,
+                            label: 'Unterbrechungen',
+                            value: _duration(entry.pauseSeconds!),
+                          ),
+                        ],
                         _SummaryChip(
                           icon: Icons.monitor_heart_outlined,
                           label: 'HF erfasst',

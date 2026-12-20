@@ -8,6 +8,9 @@ class SpinningSessionHistoryEntry {
   final int durationSeconds;
   // Wall-clock span including interruptions; null for older recordings.
   final int? elapsedSeconds;
+  // Alternating actual timer starts/stops, in seconds since first playback.
+  final List<int> timerTransitions;
+  int? get pauseSeconds => elapsedSeconds == null ? null : totalElapsedSeconds - durationSeconds;
   int get totalElapsedSeconds => (elapsedSeconds ?? durationSeconds) < durationSeconds
       ? durationSeconds : (elapsedSeconds ?? durationSeconds);
   final int? averageHeartRate;
@@ -28,6 +31,7 @@ class SpinningSessionHistoryEntry {
     required this.startedAt,
     required this.durationSeconds,
     this.elapsedSeconds,
+    this.timerTransitions = const [],
     required this.averageHeartRate,
     required this.maxHeartRate,
     required this.configuredMaxHeartRate,
@@ -99,6 +103,9 @@ class SpinningSessionHistoryEntry {
       durationSeconds:
           (json['durationSeconds'] as num?)?.toInt() ?? 0,
       elapsedSeconds: (json['elapsedSeconds'] as num?)?.toInt(),
+      timerTransitions: json['timerTransitions'] is List
+          ? (json['timerTransitions'] as List).whereType<int>().toList(growable: false)
+          : const [],
       averageHeartRate:
           (json['averageHeartRate'] as num?)?.toInt(),
       maxHeartRate: (json['maxHeartRate'] as num?)?.toInt(),
@@ -120,6 +127,7 @@ class SpinningSessionHistoryEntry {
         'startedAt': startedAt.toIso8601String(),
         'durationSeconds': durationSeconds,
         if (elapsedSeconds != null) 'elapsedSeconds': elapsedSeconds,
+        if (timerTransitions.isNotEmpty) 'timerTransitions': timerTransitions,
         'averageHeartRate': averageHeartRate,
         'maxHeartRate': maxHeartRate,
         'configuredMaxHeartRate': configuredMaxHeartRate,
@@ -289,6 +297,7 @@ class SpinningSessionHistoryService {
                 startedAt: entry.startedAt,
                 durationSeconds: entry.durationSeconds,
                 elapsedSeconds: entry.elapsedSeconds,
+                timerTransitions: entry.timerTransitions,
                 averageHeartRate: entry.averageHeartRate,
                 maxHeartRate: entry.maxHeartRate,
                 configuredMaxHeartRate: entry.configuredMaxHeartRate,
