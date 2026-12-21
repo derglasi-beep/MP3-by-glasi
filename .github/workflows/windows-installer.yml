@@ -54,7 +54,14 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "windows")) {
+            # Flutter may generate a sample counter-app test when adding the
+            # desktop runner. Keep every pre-existing project test untouched.
+            $hadWidgetTest = Test-Path "test/widget_test.dart"
             flutter create --platforms=windows .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not $hadWidgetTest -and (Test-Path "test/widget_test.dart")) {
+              Remove-Item -LiteralPath "test/widget_test.dart"
+            }
           }
 
       - name: Set native Windows title bar version
