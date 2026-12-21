@@ -1496,21 +1496,23 @@ class _SessionHeartRateMiniChart extends StatelessWidget {
         session.plan,
         session.customProfile,
       );
+      final customSegments = SpinningSessionController.activeCustomSegmentsFor(
+        session.plan, session.customProfile,
+      );
       for (var i = 0; i < windows.length; i++) {
         final window = windows[i];
-        final custom = session.customProfile;
-        final customSegment = custom != null && i < custom.segments.length
-            ? custom.segments[i]
-            : null;
-        final standard = SpinningPlaylistService.heartRateRange(
-          session.trainingProfile,
-          window.phase,
+        final customSegment =
+            i < customSegments.length ? customSegments[i] : null;
+        final range = SpinningSessionController.heartRateRangeForWindow(
+          profile: session.trainingProfile,
+          phase: window.phase,
+          segment: customSegment,
         );
         ranges.add((
           start: window.start,
           end: window.end,
-          min: customSegment?.minHeartRatePercent ?? standard.min,
-          max: customSegment?.maxHeartRatePercent ?? standard.max,
+          min: range.min,
+          max: range.max,
         ));
       }
     }

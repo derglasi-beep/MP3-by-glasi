@@ -488,6 +488,44 @@ void main() {
     expect(actual.last, SpinningPhase.cooldown);
   });
 
+  test('zero-duration segments cannot shift later custom HF targets', () {
+    const profile = CustomBpmProfile(
+      id: 'zero', name: 'Zero duration',
+      segments: [
+        CustomBpmSegment(label: 'Start', duration: Duration(minutes: 3),
+          minBpm: 90, maxBpm: 110, phase: SpinningPhase.warmup,
+          minHeartRatePercent: 50, maxHeartRatePercent: 60),
+        CustomBpmSegment(label: 'Skipped', duration: Duration.zero,
+          minBpm: 140, maxBpm: 150, phase: SpinningPhase.peak,
+          minHeartRatePercent: 90, maxHeartRatePercent: 95),
+        CustomBpmSegment(label: 'Recovery', duration: Duration(minutes: 2),
+          minBpm: 100, maxBpm: 110, phase: SpinningPhase.recovery,
+          minHeartRatePercent: 60, maxHeartRatePercent: 70),
+        CustomBpmSegment(label: 'Finish', duration: Duration(minutes: 3),
+          minBpm: 90, maxBpm: 100, phase: SpinningPhase.cooldown,
+          minHeartRatePercent: 45, maxHeartRatePercent: 55),
+      ],
+    );
+    final plan = SpinningPlan(
+      duration: profile.duration, tracks: const [], phases: const [],
+    );
+    final windows = SpinningSessionController.phaseWindowsFor(plan, profile);
+    final segments =
+        SpinningSessionController.activeCustomSegmentsFor(plan, profile);
+    expect(windows.map((w) => w.label), ['Start', 'Recovery', 'Finish']);
+    expect(segments.map((s) => s.label), windows.map((w) => w.label));
+    for (final training in SpinningTrainingProfile.values) {
+      final targets = [
+        for (var i = 0; i < windows.length; i++)
+          SpinningSessionController.heartRateRangeForWindow(
+            profile: training, phase: windows[i].phase, segment: segments[i],
+          ),
+      ];
+      expect(targets, [(min: 50, max: 60), (min: 60, max: 70),
+          (min: 45, max: 55)]);
+    }
+  });
+
   test('custom segments retain repeated phases and durations', () {
     final profile = CustomBpmProfile(
       id: 'regression',

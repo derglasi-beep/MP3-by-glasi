@@ -239,6 +239,32 @@ class SpinningSessionController {
         : _offset + DateTime.now().difference(since);
   }
 
+  /// Custom segments in the exact order of the non-empty phase windows.
+  static List<CustomBpmSegment> activeCustomSegmentsFor(
+    SpinningPlan plan,
+    CustomBpmProfile? profile,
+  ) {
+    if (profile == null) return const [];
+    final times = SpinningPlaylistService()
+        .scaledCustomSegmentDurations(profile, plan.duration);
+    return [
+      for (var i = 0; i < times.length && i < profile.segments.length; i++)
+        if (times[i] > Duration.zero) profile.segments[i],
+    ];
+  }
+
+  /// Shared HF range resolution for planning, live charts and statistics.
+  static ({int min, int max}) heartRateRangeForWindow({
+    required SpinningTrainingProfile profile,
+    required SpinningPhase phase,
+    CustomBpmSegment? segment,
+  }) {
+    final standard = SpinningPlaylistService.heartRateRange(profile, phase);
+    final min = segment?.minHeartRatePercent ?? standard.min;
+    final max = segment?.maxHeartRatePercent ?? standard.max;
+    return min <= max ? (min: min, max: max) : (min: max, max: min);
+  }
+
   static List<SpinningPhaseWindow> phaseWindowsFor(
     SpinningPlan plan,
     CustomBpmProfile? customProfile,
@@ -378,20 +404,13 @@ class SpinningSessionController {
       trainingProfile,
       phase,
     );
-    final profile = customProfile;
-    if (usesTimedIntervals ||
-        profile == null ||
-        _activeWindowIndex >= profile.segments.length) {
-      return standard;
-    }
-    final segment = profile.segments[_activeWindowIndex];
-    if (segment.minHeartRatePercent == null ||
-        segment.maxHeartRatePercent == null) {
-      return standard;
-    }
-    return (
-      min: segment.minHeartRatePercent!,
-      max: segment.maxHeartRatePercent!,
+    if (usesTimedIntervals || customProfile == null) return standard;
+    final segments = activeCustomSegmentsFor(plan, customProfile);
+    if (_activeWindowIndex >= segments.length) return standard;
+    final segment = segments[_activeWindowIndex];
+    if (segment.phase != phase) return standard;
+    return heartRateRangeForWindow(
+      profile: trainingProfile, phase: phase, segment: segment,
     );
   }
 

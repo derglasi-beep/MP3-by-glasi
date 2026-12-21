@@ -227,6 +227,9 @@ class _HeartRatePlanningCard extends StatelessWidget {
       customProfile,
     );
     if (windows.isEmpty) return const SizedBox.shrink();
+    final customSegments = SpinningSessionController.activeCustomSegmentsFor(
+      plan, customProfile,
+    );
 
     final ranges = <({Duration start, Duration end, int min, int max})>[];
     for (var i = 0; i < windows.length; i++) {
@@ -237,10 +240,7 @@ class _HeartRatePlanningCard extends StatelessWidget {
       );
       // Custom HF targets belong to the chronological custom segment,
       // not merely its phase (which may occur several times).
-      final custom = customProfile != null &&
-              i < customProfile!.segments.length
-          ? customProfile!.segments[i]
-          : null;
+      final custom = i < customSegments.length ? customSegments[i] : null;
       final min = custom?.minHeartRatePercent ?? standard.min;
       final max = custom?.maxHeartRatePercent ?? standard.max;
       ranges.add((
@@ -1208,8 +1208,6 @@ class _SpinningScreenState extends State<SpinningScreen> {
                             ),
                             items: [
                               for (final item in SpinningPhase.values)
-                                if (trainingProfile == SpinningTrainingProfile.interval ||
-                                    item != SpinningPhase.recovery)
                                 DropdownMenuItem(
                                   value: item,
                                   child: Text(_phaseLabel(item)),
