@@ -31,6 +31,8 @@ Track _trackFromJsonStatic(
       duration: (j['durationMs'] as num?) == null
           ? null
           : Duration(milliseconds: (j['durationMs'] as num).toInt()),
+      sourceModifiedMs: (j['sourceModifiedMs'] as num?)?.toInt(),
+      sourceSize: (j['sourceSize'] as num?)?.toInt(),
       bpm: (j['bpm'] as num?)?.toDouble(),
       bpmConfidence: (j['bpmConfidence'] as num?)?.toDouble(),
       bpmManual: j['bpmManual'] as bool? ?? false,
@@ -46,6 +48,8 @@ Map<String, dynamic> _trackToJsonStatic(Track t) => {
       'year': t.year,
       'trackNumber': t.trackNumber,
       'durationMs': t.duration?.inMilliseconds,
+      'sourceModifiedMs': t.sourceModifiedMs,
+      'sourceSize': t.sourceSize,
       'bpm': t.bpm,
       'bpmConfidence': t.bpmConfidence,
       'bpmManual': t.bpmManual,

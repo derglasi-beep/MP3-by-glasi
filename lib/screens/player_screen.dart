@@ -850,9 +850,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               if (widget.player.currentTrack?.id == current.id) {
                 widget.player.updateTrack(updated);
               }
-              if (sortMode == _SortMode.bpm || bpmMin != null || bpmMax != null) {
-                _invalidateVisibleCache();
-              }
+              _invalidateVisibleCache();
               _scheduleBackgroundUiRefresh();
             }
 
@@ -963,9 +961,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               if (widget.player.currentTrack?.id == current.id) {
                 widget.player.updateTrack(updated);
               }
-              if (sortMode == _SortMode.bpm || bpmMin != null || bpmMax != null) {
-                _invalidateVisibleCache();
-              }
+              _invalidateVisibleCache();
               _scheduleBackgroundUiRefresh();
             }
 
@@ -1400,6 +1396,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (r == null) return;
     await _add(await scanner.scanFiles(
       r.files.where((f) => f.path != null).map((f) => File(f.path!)),
+      knownTracks: {for (final track in tracks) track.path: track},
     ));
   }
 
@@ -2003,6 +2000,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               bpm: fusion.bpm,
               bpmConfidence: fusion.confidence,
             );
+            _invalidateVisibleCache();
             changed = true;
           }
         }
@@ -2305,14 +2303,19 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         spinningTrackIds: _spinningTrackIds,
         phasesByTrackId: _spinningPhases,
       );
+      final bytes = Uint8List.fromList(utf8.encode(csv));
       final path = await FilePicker.platform.saveFile(
         dialogTitle: 'Gesamte Musikbibliothek als CSV exportieren',
         fileName: 'MP3-by-Glasi-Bibliothek.csv',
         type: FileType.custom,
         allowedExtensions: const ['csv'],
-        bytes: Uint8List.fromList(utf8.encode(csv)),
+        bytes: bytes,
       );
-      if (path == null || !mounted) return;
+      if (path == null) return;
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        await File(path).writeAsBytes(bytes, flush: true);
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${tracks.length} Bibliothekstitel als CSV exportiert.')),
       );

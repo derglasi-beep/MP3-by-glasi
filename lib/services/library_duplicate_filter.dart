@@ -20,10 +20,12 @@ class LibraryDuplicateFilter {
     final title = _keyText(track.title);
     final artist = _keyText(track.artist);
     final album = _keyText(track.album);
-    if (title.isEmpty || artist.isEmpty || album.isEmpty) return null;
+    const unknown = {'', 'unbekannt', 'unknown', '<unknown>'};
+    if (unknown.contains(title) || unknown.contains(artist) ||
+        unknown.contains(album)) return null;
     // Duration is rounded to full seconds, avoiding differences between
     // MediaStore and metadata readers for a single physical audio copy.
-    final seconds = duration.inMilliseconds ~/ 1000;
+    final seconds = (duration.inMilliseconds / 1000).round();
     return '$title\u0000$artist\u0000$album\u0000$fileName\u0000$seconds';
   }
 

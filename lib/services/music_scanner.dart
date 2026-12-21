@@ -24,17 +24,58 @@ class MusicScanner {
         .where((file) => extensions.contains(_extension(file.path)))
         .toList(growable: false);
     final result = <Track>[];
-    // A rescan shouldn't open the same remote files again just to recover
-    // metadata already persisted in the library. Unknown paths are read
-    // normally, while known tracks keep their existing BPM and artwork.
+    // Cheap file stats avoid reopening unchanged audio files. Legacy
+    // tracks without a fingerprint and tracks missing duration are retried.
     final pending = <File>[];
-    for (final file in candidates) {
-      final known = knownTracks[file.path];
-      if (known == null) {
-        pending.add(file);
-      } else {
-        result.add(known);
+    final stamps = <String, FileStat>{};
+    for (var start = 0; start < candidates.length; start += 24) {
+      final batch = candidates.skip(start).take(24);
+      final stats = await Future.wait(batch.map((file) async {
+        try {
+          return await file.stat();
+        } on FileSystemException {
+          return null;
+        }
+      }));
+      var index = 0;
+      for (final file in batch) {
+        final stat = stats[index++];
+        final known = knownTracks[file.path];
+        if (stat == null || stat.type != FileSystemEntityType.file) {
+          if (known != null) {
+            result.add(known);
+          } else {
+            pending.add(file);
+          }
+          continue;
+        }
+        stamps[file.path] = stat;
+        if (known != null && known.duration != null &&
+            known.sourceModifiedMs == stat.modified.millisecondsSinceEpoch &&
+            known.sourceSize == stat.size) {
+          result.add(known);
+        } else {
+          pending.add(file);
+        }
       }
+    }
+
+    Track merge(Track fresh, bool readSucceeded) {
+      final known = knownTracks[fresh.path];
+      if (!readSucceeded && known != null) return known;
+      final stat = stamps[fresh.path];
+      final merged = known == null ? fresh : Track(
+        id: known.id, path: fresh.path, title: fresh.title,
+        artist: fresh.artist, album: fresh.album,
+        year: fresh.year, trackNumber: fresh.trackNumber ?? known.trackNumber,
+        duration: fresh.duration ?? known.duration,
+        bpm: known.bpm, bpmConfidence: known.bpmConfidence,
+        bpmManual: known.bpmManual, artwork: fresh.artwork ?? known.artwork,
+      );
+      return readSucceeded && stat != null ? merged.copyWith(
+        sourceModifiedMs: stat.modified.millisecondsSinceEpoch,
+        sourceSize: stat.size,
+      ) : merged;
     }
     onProgress?.call(result.length, candidates.length);
 
@@ -66,7 +107,7 @@ class MusicScanner {
           final paths = pathBatches[batch];
           final snapshots = snapshotsByBatch[batch];
           for (var i = 0; i < paths.length; i++) {
-            result.add(_trackFromMetadataSnapshot(paths[i], snapshots[i]));
+            result.add(merge(_trackFromMetadataSnapshot(paths[i], snapshots[i]), snapshots[i] != null));
           }
         }
         onProgress?.call(result.length, candidates.length);
@@ -74,7 +115,8 @@ class MusicScanner {
       }
     } else {
       for (var i = 0; i < pending.length; i++) {
-        result.add(await _readTrack(pending[i], loadArtwork: loadArtwork));
+        final (track, succeeded) = await _readTrack(pending[i], loadArtwork: loadArtwork);
+        result.add(merge(track, succeeded));
         onProgress?.call(result.length, candidates.length);
         if (i % 8 == 7) {
           await Future<void>.delayed(Duration.zero);
@@ -144,7 +186,7 @@ class MusicScanner {
     return Isolate.run(() => _readArtworkSnapshot(path));
   }
 
-  Future<Track> _readTrack(
+  Future<(Track, bool)> _readTrack(
     File file, {
     required bool loadArtwork,
   }) async {
@@ -153,12 +195,12 @@ class MusicScanner {
     );
 
     if (snapshot == null) {
-      return Track(
+      return (Track(
         id: file.path,
         path: file.path,
         title: _filename(file.path),
         artwork: loadArtwork ? await _folderArtwork(file) : null,
-      );
+      ), false);
     }
 
     Uint8List? artwork = snapshot['artwork'] as Uint8List?;
@@ -166,7 +208,7 @@ class MusicScanner {
       artwork ??= await _folderArtwork(file);
     }
 
-    return Track(
+    return (Track(
       id: file.path,
       path: file.path,
       title: snapshot['title'] as String? ?? _filename(file.path),
@@ -177,7 +219,7 @@ class MusicScanner {
           ? null
           : Duration(milliseconds: snapshot['durationMs'] as int),
       artwork: artwork,
-    );
+    ), true);
   }
 
   Future<Uint8List?> _folderArtwork(File audioFile) {

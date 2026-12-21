@@ -71,6 +71,20 @@ void main() {
     ]);
   });
 
+  test('untagged files in separate folders are never collapsed', () {
+    final first = song(path: '/A/song.mp3', artist: 'Unbekannt', album: 'Unbekannt');
+    final second = song(path: '/B/song.mp3', artist: 'Unbekannt', album: 'Unbekannt');
+    expect(LibraryDuplicateFilter.visibleTracks([first, second]), [first, second]);
+  });
+
+  test('duration is rounded instead of truncated', () {
+    final first = song(path: '/A/song.mp3').copyWith(
+      duration: const Duration(milliseconds: 280900));
+    final second = song(path: '/B/song.mp3').copyWith(
+      duration: const Duration(milliseconds: 281100));
+    expect(LibraryDuplicateFilter.visibleTracks([first, second]), [first]);
+  });
+
   test('repeated path is shown once even when metadata differs', () {
     final first = song(path: '/A/song.mp3');
     final second = song(path: '/A/song.mp3', title: 'different metadata');
