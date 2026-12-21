@@ -47,3 +47,18 @@ jobs:
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Verify release rejects missing signing credentials
+        working-directory: android
+        shell: bash
+        run: |
+          if [ -f key.properties ]; then
+            echo "Unexpected signing configuration in test workspace"
+            exit 1
+          fi
+          if bash ./gradlew :app:assembleRelease --dry-run > release-signing-check.log 2>&1; then
+            cat release-signing-check.log
+            echo "Release must not build without signing credentials"
+            exit 1
+          fi
+          cat release-signing-check.log
+          grep -F "Release signing requires android/key.properties" release-signing-check.log

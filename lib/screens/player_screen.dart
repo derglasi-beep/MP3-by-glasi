@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import '../models/track.dart';
+import '../services/export_file_service.dart';
 import '../services/audio_player_service.dart';
 import '../services/android_music_library_service.dart';
 import '../services/bpm_service.dart';
@@ -830,6 +831,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
           final result = await bpm.analyzeFileResult(current.path);
           if (!mounted) return;
+          if (!_canApplyAutomaticBpm(current, onlyMissing: true)) continue;
 
           if (result != null && result.bpm > 0) {
             failures.remove(current.path);
@@ -841,7 +843,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             );
 
             final freshIndex = _trackIndex(current.id);
-            if (freshIndex >= 0 && !tracks[freshIndex].bpmManual && (tracks[freshIndex].bpm ?? 0) <= 0) {
+            if (freshIndex >= 0 && _canApplyAutomaticBpm(current, onlyMissing: true)) {
               final updated = tracks[freshIndex].copyWith(
                 bpm: result.bpm,
                 bpmConfidence: result.confidence,
@@ -951,10 +953,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             duration: current.duration,
           );
           if (!mounted) return;
+          if (!_canApplyAutomaticBpm(current, onlyMissing: true)) continue;
 
           if (online != null && online.bpm > 0) {
             final freshIndex = _trackIndex(current.id);
-            if (freshIndex >= 0 && !tracks[freshIndex].bpmManual && (tracks[freshIndex].bpm ?? 0) <= 0) {
+            if (freshIndex >= 0 && _canApplyAutomaticBpm(current, onlyMissing: true)) {
               final updated = tracks[freshIndex].copyWith(
                 bpm: online.bpm,
                 bpmConfidence: online.matchScore,
@@ -1591,7 +1594,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       scanTotal = tracks.length;
     });
 
-    final kept = <Track>[];
     final removedIds = <String>{};
     var skippedNetwork = 0;
 
@@ -1628,9 +1630,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
         for (final result in results) {
           if (result.skippedNetwork) skippedNetwork++;
-          if (result.exists) {
-            kept.add(result.track);
-          } else {
+          if (!result.exists) {
             removedIds.add(result.track.id);
           }
         }
@@ -1662,7 +1662,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _artworkLru.removeWhere(removedIds.contains);
 
       setState(() {
-        tracks = kept;
+        // Keep live Track objects: BPM/cover edits may have occurred during the scan.
+        tracks = tracks.where((track) => !removedIds.contains(track.id)).toList();
         _rebuildTrackIndex();
         _invalidateVisibleCache();
 
@@ -1780,6 +1781,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   Future<int> _replaceAndroidLibrary(List<Track> found) async {
     final saved = await library.loadTracks();
+    final cache = await bpmCache.snapshot();
+    if (!mounted) return 0;
     // MediaStore may change a file URI while retaining the track identity.
     // Prefer the stable ID, then the path, so manually verified BPM survives.
     final previousById = <String, Track>{
@@ -1793,8 +1796,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final liveIds = found.map((track) => track.id).toSet();
     final removedCount =
         tracks.where((track) => !liveIds.contains(track.id)).length;
-    final cache = await bpmCache.snapshot();
-
     final refreshed = <Track>[];
     for (final incoming in found) {
       final existing = previousById[incoming.id] ?? previousByPath[incoming.path];
@@ -1848,6 +1849,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     List<Track> found, {
     bool startBackgroundBpm = true,
   }) async {
+    final cache = await bpmCache.snapshot();
+    if (!mounted) return;
+    // Capture live tracks only after the last asynchronous cache read.
     final map = {for (final t in tracks) t.id: t};
     for (final t in found) {
       final existing = map[t.id];
@@ -1866,7 +1870,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       );
     }
 
-    final cache = await bpmCache.snapshot();
     final hydrated = <Track>[];
     for (final t in map.values) {
       final cached = cache[t.path];
@@ -1885,7 +1888,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       _invalidateVisibleCache();
     });
     await library.saveTracks(tracks);
-    await widget.player.setQueue(tracks, load: false);
+    await widget.player.setQueue(tracks, load: false, preserveCurrent: true);
     if (Platform.isAndroid) {
       unawaited(_loadArtworkInBackground());
     }
@@ -1894,8 +1897,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
   }
 
+  bool _canApplyAutomaticBpm(Track snapshot, {bool onlyMissing = false}) {
+    if (!mounted) return false;
+    final index = _trackIndex(snapshot.id);
+    if (index < 0) return false;
+    final live = tracks[index];
+    return live.sameAudioSourceAs(snapshot) && !live.bpmManual &&
+        (!onlyMissing || (live.bpm ?? 0) <= 0);
+  }
+
   Future<void> _analyzeTrack(Track t) async {
-    if (t.bpmManual && t.bpm != null && t.bpm! > 0) return;
+    if (!_canApplyAutomaticBpm(t)) return;
     if (analyzing) {
       _pendingBpmAnalysis = t;
       return;
@@ -1913,23 +1925,26 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       final cached = await bpmCache.get(t.path);
       final localResult = cached == null ? await bpm.analyzeFileResult(t.path) : null;
       final localValue = cached?.bpm ?? localResult?.bpm;
+      if (!_canApplyAutomaticBpm(t)) return;
       if (localValue != null) {
         if (cached == null) await bpmCache.put(t.path, localValue, confidence: localResult?.confidence);
-        _setBpm(t.id, localValue, localResult?.confidence ?? cached?.confidence);
+        _setBpm(t, localValue, localResult?.confidence ?? cached?.confidence);
       }
 
+      if (!_canApplyAutomaticBpm(t)) return;
       final online = await onlineBpm.lookup(
         title: t.title,
         artist: t.artist,
         duration: t.duration,
       );
+      if (!_canApplyAutomaticBpm(t)) return;
       final fusion = bpmFusion.fuse(
         localBpm: localValue,
         localConfidence: localResult?.confidence ?? cached?.confidence,
         online: online,
       );
       if (fusion.bpm > 0) {
-        _setBpm(t.id, fusion.bpm, fusion.confidence);
+        _setBpm(t, fusion.bpm, fusion.confidence);
       }
       if (mounted && onlineBpmTrackId == t.id) {
         setState(() {
@@ -1979,49 +1994,61 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             : null;
         final value = track.bpm ?? cached?.bpm ?? localResult?.bpm;
         final localConfidence = track.bpmConfidence ?? cached?.confidence ?? localResult?.confidence;
-        if (value != null) {
-          if (track.bpm == null && cached == null) {
-            await bpmCache.put(
-              track.path,
-              value,
-              confidence: localResult?.confidence,
-            );
-          }
-          final online = await onlineBpm.lookup(
-            title: track.title,
-            artist: track.artist,
-            duration: track.duration,
+        if (!_canApplyAutomaticBpm(track)) {
+          if (mounted) setState(() => analyzedCount++);
+          continue;
+        }
+        if (value != null && track.bpm == null && cached == null) {
+          await bpmCache.put(
+            track.path,
+            value,
+            confidence: localResult?.confidence,
           );
-          final fusion = bpmFusion.fuse(
-            localBpm: value,
-            localConfidence: localConfidence,
-            online: online,
+        }
+        if (!_canApplyAutomaticBpm(track)) {
+          if (mounted) setState(() => analyzedCount++);
+          continue;
+        }
+        // A missing local result must not prevent an opted-in online fallback.
+        final online = await onlineBpm.lookup(
+          title: track.title,
+          artist: track.artist,
+          duration: track.duration,
+        );
+        final fusion = bpmFusion.fuse(
+          localBpm: value,
+          localConfidence: localConfidence,
+          online: online,
+        );
+        if (fusion.bpm > 0 && _canApplyAutomaticBpm(track)) {
+          final index = _trackIndex(track.id);
+          final updated = tracks[index].copyWith(
+            bpm: fusion.bpm,
+            bpmConfidence: fusion.confidence,
           );
-          final index = tracks.indexWhere((x) => x.id == track.id);
-          if (index >= 0 && !tracks[index].bpmManual) {
-            tracks[index] = tracks[index].copyWith(
-              bpm: fusion.bpm,
-              bpmConfidence: fusion.confidence,
-            );
-            _invalidateVisibleCache();
-            changed = true;
+          tracks[index] = updated;
+          if (widget.player.currentTrack?.id == track.id) {
+            widget.player.updateTrack(updated);
           }
+          _invalidateVisibleCache();
+          changed = true;
         }
         if (mounted) setState(() => analyzedCount++);
       }
 
       if (changed && mounted) {
         await library.saveTrackMetadata(List<Track>.from(tracks));
-        await widget.player.setQueue(tracks, load: false);
-        setState(() {});
+        await widget.player.setQueue(tracks, load: false, preserveCurrent: true);
+        if (mounted) setState(() {});
       }
     } finally {
       if (mounted) setState(() => analyzing = false);
     }
   }
 
-  void _setBpm(String id, double value, double? confidence) {
-    if (!mounted) return;
+  void _setBpm(Track snapshot, double value, double? confidence) {
+    if (!_canApplyAutomaticBpm(snapshot)) return;
+    final id = snapshot.id;
     Track? updated;
     setState(() {
       final i = _trackIndex(id);
@@ -2032,15 +2059,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           bpmManual: false,
         );
         tracks[i] = updated!;
-        if (sortMode == _SortMode.bpm || bpmMin != null || bpmMax != null) {
-          _invalidateVisibleCache();
-        } else if (_visibleCache != null) {
-          final cachedIndex =
-              _visibleCache!.indexWhere((track) => track.id == id);
-          if (cachedIndex >= 0) {
-            _visibleCache![cachedIndex] = updated!;
-          }
-        }
+        _invalidateVisibleCache();
       }
     });
 
@@ -2307,17 +2326,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         phasesByTrackId: _spinningPhases,
       );
       final bytes = Uint8List.fromList(utf8.encode(csv));
-      final path = await FilePicker.platform.saveFile(
+      final path = await ExportFileService.save(
         dialogTitle: 'Gesamte Musikbibliothek als CSV exportieren',
         fileName: 'MP3-by-Glasi-Bibliothek.csv',
-        type: FileType.custom,
-        allowedExtensions: const ['csv'],
+        extension: 'csv',
         bytes: bytes,
       );
       if (path == null) return;
-      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-        await File(path).writeAsBytes(bytes, flush: true);
-      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${tracks.length} Bibliothekstitel als CSV exportiert.')),

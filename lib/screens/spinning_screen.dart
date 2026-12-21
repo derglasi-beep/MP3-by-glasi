@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -8,6 +10,7 @@ import '../models/track.dart';
 import '../services/audio_player_service.dart';
 import '../services/custom_bpm_profile_service.dart';
 import '../services/heart_rate_sensor_service.dart';
+import '../services/export_file_service.dart';
 import '../services/library_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
@@ -1631,22 +1634,19 @@ class _SpinningScreenState extends State<SpinningScreen> {
   Future<void> _exportSpinningProfile() async {
     if (widget.spinningTrackIds.isEmpty) return;
 
-    final savePath = await FilePicker.platform.saveFile(
-      dialogTitle: 'Spinning-Markierungen exportieren',
-      fileName: 'MP3-by-Glasi-Spinning.json',
-      type: FileType.custom,
-      allowedExtensions: const ['json'],
-    );
-    if (savePath == null || savePath.isEmpty) return;
-
-    final raw = spinningTransfer.exportProfile(
-      library: widget.tracks,
-      spinningTrackIds: widget.spinningTrackIds,
-      phasesByTrackId: _phaseEligibility,
-    );
-
     try {
-      await File(savePath).writeAsString(raw, flush: true);
+      final raw = spinningTransfer.exportProfile(
+        library: widget.tracks,
+        spinningTrackIds: widget.spinningTrackIds,
+        phasesByTrackId: _phaseEligibility,
+      );
+      final savePath = await ExportFileService.save(
+        dialogTitle: 'Spinning-Markierungen exportieren',
+        fileName: 'MP3-by-Glasi-Spinning.json',
+        extension: 'json',
+        bytes: Uint8List.fromList(utf8.encode(raw)),
+      );
+      if (savePath == null) return;
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)

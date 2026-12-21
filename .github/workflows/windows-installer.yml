@@ -7,8 +7,10 @@ on:
       - main
       - feature/artist-album-song-hierarchy-20261111
       - feature/dual-deck-crossfade-20261128
+      - feature/tablet-parity-integration-20261213
     paths:
       - "lib/**"
+      - "test/**"
       - "pubspec.yaml"
       - "installer/windows/**"
       - "tool/set_windows_window_title.ps1"
@@ -63,9 +65,9 @@ jobs:
         shell: pwsh
         run: flutter pub get
 
-      - name: Test Spinning playlist and CSV logic
+      - name: Test library, exports and training logic
         shell: pwsh
-        run: flutter test test/spinning_phase_timeline_test.dart test/music_scanner_test.dart
+        run: flutter test
 
       - name: Build Windows release
         shell: pwsh

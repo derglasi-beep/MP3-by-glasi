@@ -1,10 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../services/export_file_service.dart';
 import '../services/spinning_activity_export_service.dart';
 import '../services/spreadsheet_csv.dart';
 import '../services/spinning_period_stats.dart';
@@ -246,18 +245,14 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         ]);
       }
 
-      final path = await FilePicker.platform.saveFile(
+      final path = await ExportFileService.save(
         dialogTitle: 'Spinning-Session als ${format.toUpperCase()} exportieren',
         fileName: 'MP3-by-Glasi-Spinning-$date.$format',
-        type: FileType.custom,
-        allowedExtensions: [format],
+        extension: format,
         bytes: bytes,
       );
 
       if (path == null) return;
-      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-        await File(path).writeAsBytes(bytes, flush: true);
-      }
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -381,18 +376,14 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
           '${now.month.toString().padLeft(2, '0')}-'
           '${now.day.toString().padLeft(2, '0')}';
 
-      final path = await FilePicker.platform.saveFile(
+      final path = await ExportFileService.save(
         dialogTitle: 'Alle Spinning-Sessions exportieren',
         fileName: 'MP3-by-Glasi-Spinning-Historie-$date.csv',
-        type: FileType.custom,
-        allowedExtensions: const ['csv'],
+        extension: 'csv',
         bytes: bytes,
       );
 
       if (path == null) return;
-      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-        await File(path).writeAsBytes(bytes, flush: true);
-      }
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()

@@ -24,6 +24,14 @@ class Track {
     this.bpmManual = false, this.artwork,
   });
 
+  /// Whether an asynchronous analysis still refers to this recording.
+  /// BPM and artwork updates do not change its identity.
+  bool sameAudioSourceAs(Track other) =>
+      id == other.id && path == other.path &&
+      sourceModifiedMs == other.sourceModifiedMs && sourceSize == other.sourceSize &&
+      title == other.title && artist == other.artist && album == other.album &&
+      duration == other.duration;
+
   Track copyWith({String? title, String? artist, String? album, int? year,
       int? trackNumber, Duration? duration, double? bpm, double? bpmConfidence,
       bool? bpmManual, Uint8List? artwork, bool clearArtwork = false,
