@@ -137,6 +137,36 @@ void main() {
     expect(prefs.getString('spinning_session_history_v1'), '{invalid json');
   });
 
+  test('damaged entry does not hide intact sessions and is backed up', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final broken = session(2).toJson()..['durationSeconds'] = 'broken';
+    final raw = jsonEncode([session(1).toJson(), broken]);
+    await prefs.setString('spinning_session_history_v1', raw);
+    final service = SpinningSessionHistoryService();
+    expect((await service.load()).map((entry) => entry.id), ['1']);
+    await service.add(session(3));
+    expect((await service.load()).map((entry) => entry.id), ['3', '1']);
+    expect(await service.recoverySnapshots(), [raw]);
+    await service.clear();
+    expect(await service.recoverySnapshots(), isEmpty);
+  });
+
+  test('bad legacy pulse fields do not hide the rest of the session', () {
+    final raw = session(1).toJson()..['heartRateSamples'] = [
+      {'secondsFromStart': 'bad', 'bpm': 140},
+      {'secondsFromStart': 10, 'bpm': 140},
+    ];
+    final restored = SpinningSessionHistoryEntry.fromJson(raw);
+    expect(restored.heartRateSamples.single.bpm, 140);
+  });
+
+  test('new history timestamps preserve the instant in UTC', () {
+    final raw = session(1).toJson();
+    expect((raw['startedAt'] as String).endsWith('Z'), isTrue);
+    expect(SpinningSessionHistoryEntry.fromJson(raw).startedAt,
+        session(1).startedAt);
+  });
+
   test('retains the newest one hundred sessions', () async {
     final service = SpinningSessionHistoryService();
     for (var i = 0; i < 105; i++) {

@@ -124,7 +124,7 @@ class SpinningSessionHistoryEntry {
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        'startedAt': startedAt.toIso8601String(),
+        'startedAt': startedAt.toUtc().toIso8601String(),
         'durationSeconds': durationSeconds,
         if (elapsedSeconds != null) 'elapsedSeconds': elapsedSeconds,
         if (timerTransitions.isNotEmpty) 'timerTransitions': timerTransitions,
@@ -164,8 +164,10 @@ class SpinningHeartRateSample {
   });
 
   static SpinningHeartRateSample? fromJson(Map<String, dynamic> json) {
-    final seconds = (json['secondsFromStart'] as num?)?.toInt();
-    final bpm = (json['bpm'] as num?)?.toInt();
+    final rawSeconds = json['secondsFromStart'];
+    final rawBpm = json['bpm'];
+    final seconds = rawSeconds is num ? rawSeconds.toInt() : null;
+    final bpm = rawBpm is num ? rawBpm.toInt() : null;
     if (seconds == null || seconds < 0 ||
         bpm == null || bpm <= 0 || bpm >= 255) {
       return null;
@@ -203,6 +205,7 @@ class SpinningHistoryTrack {
 class SpinningSessionHistoryService {
   static const _key = 'spinning_session_history_v1';
   static const _maxEntries = 100;
+  static const _recoveryKey = 'spinning_session_history_recovery_v1';
 
   // Serialize all read-modify-write operations, including across instances.
   // Concurrent session completion and note edits previously could overwrite
@@ -241,13 +244,29 @@ class SpinningSessionHistoryService {
         throw const FormatException('Spinning-Historie hat kein Listenformat.');
       }
       final result = <SpinningSessionHistoryEntry>[];
+      var damaged = false;
       for (final item in decoded) {
-        if (item is Map) {
+        try {
+          if (item is! Map) {
+            damaged = true;
+            continue;
+          }
           final entry = SpinningSessionHistoryEntry.fromJson(
             Map<String, dynamic>.from(item),
           );
-          if (entry.id.isNotEmpty) result.add(entry);
+          if (entry.id.isNotEmpty) {
+            result.add(entry);
+          } else {
+            damaged = true;
+          }
+        } catch (_) {
+          damaged = true;
         }
+      }
+      // Preserve the original snapshot before any write can discard a
+      // malformed entry. If the backup fails, refuse to overwrite it.
+      if (damaged && strict) {
+        await _preserveRecoverySnapshot(prefs, raw);
       }
       result.sort((a, b) => b.startedAt.compareTo(a.startedAt));
       return result;
@@ -257,6 +276,23 @@ class SpinningSessionHistoryService {
       if (strict) rethrow;
       return const <SpinningSessionHistoryEntry>[];
     }
+  }
+
+  Future<void> _preserveRecoverySnapshot(
+    SharedPreferences prefs, String raw,
+  ) async {
+    final previous = prefs.getStringList(_recoveryKey) ?? <String>[];
+    if (previous.contains(raw)) return;
+    if (!await prefs.setStringList(_recoveryKey, [...previous, raw])) {
+      throw StateError('Sicherung der Trainingshistorie fehlgeschlagen.');
+    }
+  }
+
+  /// Original damaged snapshots, retained separately for manual recovery.
+  Future<List<String>> recoverySnapshots() async {
+    await _writeTail;
+    final prefs = await SharedPreferences.getInstance();
+    return List.unmodifiable(prefs.getStringList(_recoveryKey) ?? <String>[]);
   }
 
   Future<void> _persist(List<SpinningSessionHistoryEntry> entries) async {
@@ -321,6 +357,9 @@ class SpinningSessionHistoryService {
         final removed = await prefs.remove(_key);
         if (!removed) {
           throw StateError('Trainingshistorie konnte nicht gelöscht werden.');
+        }
+        if (!await prefs.remove(_recoveryKey)) {
+          throw StateError('Historien-Sicherung konnte nicht gelöscht werden.');
         }
       });
 }

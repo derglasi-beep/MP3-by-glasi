@@ -100,6 +100,7 @@ class SpinningSessionController {
   late final bool _previousShuffle;
   late final LoopMode _previousLoopMode;
   bool _historySaved = false;
+  Future<void>? _historySaveInFlight;
   bool completed = false;
   bool ended = false;
 
@@ -549,10 +550,25 @@ class SpinningSessionController {
 
   Future<void> _saveHistory({required bool wasCompleted}) async {
     if (_historySaved) return;
+    final pending = _historySaveInFlight;
+    if (pending != null) {
+      await pending;
+      return;
+    }
+    final save = _writeHistory(wasCompleted: wasCompleted);
+    _historySaveInFlight = save;
+    try {
+      await save;
+      _historySaved = true;
+    } finally {
+      _historySaveInFlight = null;
+    }
+  }
+
+  Future<void> _writeHistory({required bool wasCompleted}) async {
     final seconds = _actualPlayback.inSeconds;
     if (seconds < 30) return;
 
-    _historySaved = true;
     final average = _heartRateSamples == 0
         ? null
         : (_heartRateTotal / _heartRateSamples).round();
@@ -612,7 +628,10 @@ class SpinningSessionController {
   }
 
   Future<void> complete() async {
-    if (completed || ended) return;
+    if (completed || ended) {
+      await _saveHistory(wasCompleted: completed);
+      return;
+    }
     _commitRunningTime();
     completed = true;
     _finishedAt = DateTime.now();
@@ -622,13 +641,16 @@ class SpinningSessionController {
   }
 
   Future<void> end() async {
-    if (ended) return;
+    if (ended) {
+      await _saveHistory(wasCompleted: completed);
+      return;
+    }
     ended = true;
     _releasePlayerControl();
     _commitRunningTime();
     _finishedAt ??= DateTime.now();
     await player.pause();
-    await _saveHistory(wasCompleted: false);
+    await _saveHistory(wasCompleted: completed);
   }
 
   Future<void> dispose() async {
