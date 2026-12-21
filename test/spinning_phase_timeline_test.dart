@@ -1,10 +1,39 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mp3_by_glasi/models/track.dart';
+import 'package:mp3_by_glasi/services/spreadsheet_csv.dart';
 import 'package:mp3_by_glasi/services/spinning_playlist_service.dart';
 import 'package:mp3_by_glasi/services/spinning_session_controller.dart';
 import 'package:mp3_by_glasi/services/spinning_transfer_service.dart';
 
 void main() {
+  test('Unicode metadata matches only the intended title without IDs', () {
+    const library = [
+      Track(id: 'a', path: '/a.mp3', title: 'Музыка', artist: 'Группа', album: 'Альбом'),
+      Track(id: 'b', path: '/b.mp3', title: '音楽', artist: '歌手', album: '曲集'),
+    ];
+    const raw = 'Interpret;Album;Titel;Spinning;Warm-up;Aufbau;Belastung;Peak;Erholung;Cool-down\r\n'
+        '歌手;曲集;音楽;1;0;1;0;0;0;0\r\n';
+    final result = SpinningTransferService().importLibraryCsv(raw, library);
+    expect(result.selected, {'b': true});
+    expect(result.phases['b'], {SpinningPhase.build});
+  });
+
+  test('formula-like metadata is protected and round trips', () {
+    const track = Track(id: '@id', path: '/song.mp3', title: '=1+1',
+      artist: ' +Artist', album: "'Album");
+    final service = SpinningTransferService();
+    final csv = service.exportLibraryCsv(library: [track],
+      spinningTrackIds: {track.id}, phasesByTrackId: {});
+    expect(csv, contains('"\'=1+1"'));
+    expect(csv, contains('"\'@id"'));
+    expect(service.importLibraryCsv(csv, [track]).selected, {'@id': true});
+    for (final text in ['=1+1', '+1', '-1', '@SUM(A1)', '  =1', '\tfoo', "'name"]) {
+      expect(SpreadsheetCsv.restore(SpreadsheetCsv.protect(text)), text);
+      expect(SpreadsheetCsv.protect(text).startsWith("'"), isTrue);
+    }
+    expect(SpreadsheetCsv.cell(-1), '-1');
+  });
+
   test('CSV round trip retains all tracks and editable phase flags', () {
     final library = <Track>[
       const Track(

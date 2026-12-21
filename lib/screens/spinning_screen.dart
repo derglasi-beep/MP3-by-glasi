@@ -23,6 +23,7 @@ class SpinningScreen extends StatefulWidget {
   final Set<String> spinningTrackIds;
   final SpinningPlan? initialPlan;
   final ValueChanged<SpinningPlan?> onPlanChanged;
+  final Map<String, int>? planningHeartRateLimits;
   final ValueChanged<SpinningSessionController?> onSessionChanged;
   final HeartRateSensorService heartRateSensor;
   const SpinningScreen({
@@ -32,6 +33,7 @@ class SpinningScreen extends StatefulWidget {
     required this.spinningTrackIds,
     required this.initialPlan,
     required this.onPlanChanged,
+    this.planningHeartRateLimits,
     required this.onSessionChanged,
     required this.heartRateSensor,
   });
@@ -419,7 +421,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
   int? _maxHeartRate;
   bool _planningHeartRateExpanded = true;
   SpinningPlan? plan;
-  final Map<String, int> _songHeartRateLimits = <String, int>{};
+  late final Map<String, int> _songHeartRateLimits;
   final Map<String, Set<SpinningPhase>> _phaseEligibility =
       <String, Set<SpinningPhase>>{};
 
@@ -427,6 +429,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
   void initState() {
     super.initState();
     plan = widget.initialPlan;
+    _songHeartRateLimits = widget.planningHeartRateLimits ?? <String, int>{};
     _loadSpinningPhases();
     _loadTrainingProfile();
     _loadCustomBpmProfiles();
@@ -2339,6 +2342,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
       heartRateSensor: widget.heartRateSensor,
       maxHeartRatePercentByTrackId: _songHeartRateLimits,
     );
+    // The controller owns a copy; consume draft overrides immediately.
+    _songHeartRateLimits.clear();
     widget.onSessionChanged(session);
     unawaited(widget.player.play());
 

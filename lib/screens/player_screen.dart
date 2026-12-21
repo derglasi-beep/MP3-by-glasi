@@ -103,6 +103,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   final Set<String> _spinningTrackIds = <String>{};
   final Map<String, Set<SpinningPhase>> _spinningPhases = {};
   SpinningPlan? _spinningPlan;
+  final Map<String, int> _spinningPlanningLimits = <String, int>{};
   SpinningSessionController? _spinningSession;
   final HeartRateSensorService _heartRateSensor = HeartRateSensorService();
   static const int _maxArtworkInMemory = 80;
@@ -158,6 +159,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
               tracks: tracks,
               spinningTrackIds: _spinningTrackIds,
               initialPlan: _spinningPlan,
+              planningHeartRateLimits: _spinningPlanningLimits,
               onPlanChanged: (plan) => _spinningPlan = plan,
               onSessionChanged: _setSpinningSession,
               heartRateSensor: _heartRateSensor,
@@ -183,6 +185,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           tracks: tracks,
           spinningTrackIds: _spinningTrackIds,
           initialPlan: _spinningPlan,
+          planningHeartRateLimits: _spinningPlanningLimits,
           onPlanChanged: (plan) => _spinningPlan = plan,
           onSessionChanged: _setSpinningSession,
           heartRateSensor: _heartRateSensor,
@@ -1667,6 +1670,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         if (plan != null &&
             plan.tracks.any((track) => removedIds.contains(track.id))) {
           _spinningPlan = null;
+          _spinningPlanningLimits.clear();
         }
       });
 
@@ -1741,6 +1745,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _artworkLru.clear();
     _suppressAutomaticBpm = false;
     _spinningPlan = null;
+    _spinningPlanningLimits.clear();
 
     if (mounted) {
       setState(() {
@@ -1820,6 +1825,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       if (plan != null &&
           plan.tracks.any((track) => !liveIds.contains(track.id))) {
         _spinningPlan = null;
+        _spinningPlanningLimits.clear();
       }
     });
 
@@ -2369,6 +2375,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           }
         }
         _spinningPlan = null;
+        _spinningPlanningLimits.clear();
       });
       await library.saveSpinningTrackIds(_spinningTrackIds);
       await library.saveSpinningTrackPhases({

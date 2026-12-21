@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../services/spinning_activity_export_service.dart';
+import '../services/spreadsheet_csv.dart';
 import '../services/spinning_period_stats.dart';
 import '../services/spinning_session_history_service.dart';
 import '../widgets/spinning_history_heart_rate_chart.dart';
@@ -81,16 +82,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
     return bestZone;
   }
 
-  String _csvCell(Object? value) {
-    final text = value?.toString() ?? '';
-    if (text.contains(';') ||
-        text.contains('"') ||
-        text.contains('\n') ||
-        text.contains('\r')) {
-      return '"${text.replaceAll('"', '""')}"';
-    }
-    return text;
-  }
+  String _csvCell(Object? value) => SpreadsheetCsv.cell(value);
 
   String _sessionCsv(SpinningSessionHistoryEntry entry) {
     final totalZoneSeconds = entry.zoneSeconds.values

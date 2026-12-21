@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../models/track.dart';
+import 'spreadsheet_csv.dart';
 import 'spinning_playlist_service.dart';
 
 class SpinningImportResult {
@@ -211,7 +212,7 @@ class SpinningTransferService {
           track.id, track.path,
         ],
     ];
-    return '\uFEFF${rows.map((r) => r.map(_escapeCsv).join(';')).join('\r\n')}\r\n';
+    return '\uFEFF${rows.map((r) => r.map((cell) => SpreadsheetCsv.cell(cell, alwaysQuote: true)).join(';')).join('\r\n')}\r\n';
   }
 
   SpinningCsvImportResult importLibraryCsv(String raw, List<Track> library) {
@@ -243,7 +244,7 @@ class SpinningTransferService {
     final indices = <String, int>{for (var i = 0; i < columns.length; i++) columns[i]: i};
     String field(List<String> row, String key) {
       final index = indices[key];
-      return index == null || index >= row.length ? '' : row[index].trim();
+      return index == null || index >= row.length ? '' : SpreadsheetCsv.restore(row[index]).trim();
     }
     bool flag(String raw) {
       switch (raw.toLowerCase()) {
@@ -296,8 +297,6 @@ class SpinningTransferService {
     return SpinningCsvImportResult(selected, phases, unmatched);
   }
 
-  String _escapeCsv(String cell) => '"${cell.replaceAll('"', '""')}"';
-
   List<List<String>> _parseCsv(String raw, {String delimiter = ';'}) {
     final rows = <List<String>>[];
     var row = <String>[];
@@ -332,10 +331,13 @@ class SpinningTransferService {
   String _artistTitleKey(String artist, String title) =>
       '${_normalizeText(artist)}|${_normalizeText(title)}';
 
-  String _normalizeText(String value) => value
-      .toLowerCase()
-      .replaceAll('&', ' and ')
-      .replaceAll(RegExp(r'[^a-z0-9äöüß]+'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
+  String _normalizeText(String value) {
+    final normalized = value
+        .toLowerCase()
+        .replaceAll('&', ' and ')
+        .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return normalized.isEmpty ? value.trim().toLowerCase() : normalized;
+  }
 }

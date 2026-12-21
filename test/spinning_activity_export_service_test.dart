@@ -31,6 +31,18 @@ void main() {
     expect(tcx, isNot(contains('<Position>')));
   });
 
+  test('TCX strips illegal XML controls but retains Unicode and line breaks', () {
+    final raw = entry.toJson()
+      ..['name'] = 'Training\u0000\u000B & 🚴'
+      ..['note'] = 'Zeile 1\nZeile 2\uFFFE';
+    final tcx = exporter.tcx(SpinningSessionHistoryEntry.fromJson(raw));
+    expect(tcx, contains('Training &amp; 🚴'));
+    expect(tcx, contains('Zeile 1\nZeile 2'));
+    expect(tcx, isNot(contains('\u0000')));
+    expect(tcx, isNot(contains('\u000B')));
+    expect(tcx, isNot(contains('\uFFFE')));
+  });
+
   int crc(Iterable<int> bytes) {
     var value = 0;
     for (final byte in bytes) {
