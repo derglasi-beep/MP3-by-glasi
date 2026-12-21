@@ -841,7 +841,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             );
 
             final freshIndex = _trackIndex(current.id);
-            if (freshIndex >= 0) {
+            if (freshIndex >= 0 && !tracks[freshIndex].bpmManual && (tracks[freshIndex].bpm ?? 0) <= 0) {
               final updated = tracks[freshIndex].copyWith(
                 bpm: result.bpm,
                 bpmConfidence: result.confidence,
@@ -905,9 +905,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Future<void> _verifyBpmOnlineInBackground() async {
     if (_backgroundOnlineBpmWorkerRunning ||
         tracks.isEmpty ||
-        widget.player.audio.playing) {
+        widget.player.audio.playing ||
+        !await settings.onlineMetadataEnabled) {
       return;
     }
+    if (!mounted || _backgroundOnlineBpmWorkerRunning) return;
 
     final pending = <Track>[];
     for (final track in tracks) {
@@ -952,7 +954,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
           if (online != null && online.bpm > 0) {
             final freshIndex = _trackIndex(current.id);
-            if (freshIndex >= 0) {
+            if (freshIndex >= 0 && !tracks[freshIndex].bpmManual && (tracks[freshIndex].bpm ?? 0) <= 0) {
               final updated = tracks[freshIndex].copyWith(
                 bpm: online.bpm,
                 bpmConfidence: online.matchScore,
@@ -1109,7 +1111,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       }
 
       String? onlineSource;
-      if ((artwork == null || artwork.isEmpty) && allowOnlineLookup) {
+      final onlineAllowed = allowOnlineLookup && await settings.onlineMetadataEnabled;
+      if ((artwork == null || artwork.isEmpty) && onlineAllowed) {
         final online = await onlineArtwork.lookup(
           title: track.title,
           artist: track.artist,
@@ -1134,7 +1137,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           );
         }
       } else {
-        if (allowOnlineLookup && _artworkMisses.add(albumKey)) {
+        if (onlineAllowed && await settings.onlineMetadataEnabled && _artworkMisses.add(albumKey)) {
           _scheduleArtworkMissSave();
         }
         if (widget.player.currentTrack?.id == track.id) {
@@ -1925,7 +1928,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         localConfidence: localResult?.confidence ?? cached?.confidence,
         online: online,
       );
-      if (fusion.bpm > 0 && localValue != null) {
+      if (fusion.bpm > 0) {
         _setBpm(t.id, fusion.bpm, fusion.confidence);
       }
       if (mounted && onlineBpmTrackId == t.id) {
@@ -1995,7 +1998,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             online: online,
           );
           final index = tracks.indexWhere((x) => x.id == track.id);
-          if (index >= 0) {
+          if (index >= 0 && !tracks[index].bpmManual) {
             tracks[index] = tracks[index].copyWith(
               bpm: fusion.bpm,
               bpmConfidence: fusion.confidence,
@@ -2022,7 +2025,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     Track? updated;
     setState(() {
       final i = _trackIndex(id);
-      if (i >= 0) {
+      if (i >= 0 && !tracks[i].bpmManual) {
         updated = tracks[i].copyWith(
           bpm: value,
           bpmConfidence: confidence,

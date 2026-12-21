@@ -42,6 +42,28 @@ class _LyricsScreenState extends State<LyricsScreen> {
     setState(() => _searching = true);
 
     try {
+      final consent = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Songtext online suchen?'),
+          content: const Text(
+            'Titel, Interpret, ggf. Album und Spieldauer werden an '
+            'LRCLIB und gegebenenfalls Lyrics.ovh übermittelt. '
+            'Deine Audiodatei wird nicht hochgeladen.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Suchen'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || consent != true) return;
       final entry = await _lyrics.searchOnline(widget.track);
       if (!mounted) return;
 

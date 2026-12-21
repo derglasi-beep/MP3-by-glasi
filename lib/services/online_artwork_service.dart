@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'settings_service.dart';
+
 class OnlineArtworkResult {
   final Uint8List bytes;
   final String source;
@@ -14,6 +16,7 @@ class OnlineArtworkResult {
 
 class OnlineArtworkService {
   final HttpClient _client;
+  final SettingsService _settings = SettingsService();
   DateTime? _lastMusicBrainzRequest;
 
   static const String _amazonCoverProxyUrl = String.fromEnvironment(
@@ -28,6 +31,7 @@ class OnlineArtworkService {
     required String artist,
     Duration? duration,
   }) async {
+    if (!await _settings.onlineMetadataEnabled) return null;
     final cleanTitle = _clean(title);
     final cleanArtist = _clean(artist);
     if (cleanTitle.isEmpty ||
@@ -318,6 +322,9 @@ class OnlineArtworkService {
     Uri uri, {
     String userAgent = 'MP3-by-Glasi/0.3',
   }) async {
+    if (!await _settings.onlineMetadataEnabled) {
+      throw StateError('Online-Metadaten sind deaktiviert.');
+    }
     final request = await _client.getUrl(uri).timeout(
       const Duration(seconds: 8),
     );
@@ -338,6 +345,9 @@ class OnlineArtworkService {
   }
 
   Future<Uint8List?> _download(Uri uri) async {
+    if (!await _settings.onlineMetadataEnabled) {
+      throw StateError('Online-Metadaten sind deaktiviert.');
+    }
     final request = await _client.getUrl(uri).timeout(
       const Duration(seconds: 8),
     );

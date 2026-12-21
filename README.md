@@ -116,3 +116,23 @@ lib/
   </intent-filter>
 </receiver>
 ```
+
+
+## Datenschutz und Online-Abgleich
+
+Lokale Wiedergabe, Bibliothek, BPM-Analyse und Trainingshistorie funktionieren ohne Online-Abgleich. Unter **Audio → Datenschutz** kann der optionale Cover- und BPM-Abgleich aktiviert werden (standardmäßig aus, auch bei Updates). Dabei werden Titel und Interpret sowie ggf. die Spieldauer an Deezer, Apple/iTunes, MusicBrainz/Cover Art Archive und ggf. einen konfigurierten Amazon-Cover-Proxy übermittelt. Ein laufender HTTP-Aufruf kann beim Ausschalten noch abgeschlossen werden; neue Abfragen sind gesperrt. Bereits gespeicherte Ergebnisse bleiben lokal nutzbar. Die getrennte Lyrics-Suche erfordert eine Bestätigung und kann Titel, Interpret, Album und Dauer an LRCLIB bzw. Lyrics.ovh senden. Audiodateien und Trainingsdaten sind nicht Bestandteil dieser Abfragen.
+
+Android-App-Backups sind in der Manifest-Konfiguration deaktiviert. Trainingsdaten lassen sich weiterhin bewusst über den Export sichern.
+
+## Android-Test-APK und Release-Signatur
+
+Für Tests bleibt `flutter build apk --debug` ohne privaten Schlüssel verfügbar. Release-Builds benötigen eine eigene, private Signatur. Dazu lokal die ignorierte Datei `android/key.properties` erstellen:
+
+```properties
+storeFile=/absoluter/pfad/zum/release-keystore.jks
+storePassword=DEIN_PASSWORT
+keyAlias=DEIN_ALIAS
+keyPassword=DEIN_PASSWORT
+```
+
+Alternativ ist der Keystore-Pfad relativ zum Android-Verzeichnis möglich. Keystore und Passwörter niemals ins Repository einchecken. Mit vollständiger Konfiguration kann `flutter build apk --release` oder `flutter build appbundle --release` gestartet werden. Ein Release benötigt den passenden Signaturschlüssel, um eine bereits mit diesem Schlüssel installierte Version zu aktualisieren. Eine vorhandene Debug-Installation ist nicht direkt mit einer anders signierten Release-Version aktualisierbar.

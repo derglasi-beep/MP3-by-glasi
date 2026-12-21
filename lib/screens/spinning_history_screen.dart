@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -253,7 +254,11 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         bytes: bytes,
       );
 
-      if (!mounted || path == null) return;
+      if (path == null) return;
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        await File(path).writeAsBytes(bytes, flush: true);
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -384,7 +389,11 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         bytes: bytes,
       );
 
-      if (!mounted || path == null) return;
+      if (path == null) return;
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        await File(path).writeAsBytes(bytes, flush: true);
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(

@@ -22,6 +22,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   double eqMin = -12;
   double eqMax = 12;
   bool eqAvailable = false;
+  bool? _onlineMetadataEnabled;
+  bool _savingOnlineMetadata = false;
   double bass=0, treble=0, preamp=0, crossfade=0, speed=1, volume=.8;
 
   @override
@@ -34,12 +36,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     });
     _load();
+    unawaited(_loadOnlineMetadata());
   }
 
   @override
   void dispose() {
     _trackSub?.cancel();
     super.dispose();
+  }
+
+  Future<void> _loadOnlineMetadata() async {
+    final enabled = await s.onlineMetadataEnabled;
+    if (mounted) setState(() => _onlineMetadataEnabled = enabled);
+  }
+
+  Future<void> _setOnlineMetadata(bool enabled) async {
+    setState(() => _savingOnlineMetadata = true);
+    try {
+      await s.setOnlineMetadataEnabled(enabled);
+      if (mounted) setState(() => _onlineMetadataEnabled = enabled);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Einstellung konnte nicht gespeichert werden.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingOnlineMetadata = false);
+    }
   }
 
   Future<void> _refreshEq() async {
@@ -239,6 +263,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'Der alte Titel blendet aus, während der nächste einblendet – '
         'bei manuellen und automatischen Übergängen. '
         '0 s = Aus. Im Spinning-Modus bleibt Crossfade ausgeschaltet.',
+      ),
+      const Divider(height: 32),
+      Text('Datenschutz', style: Theme.of(context).textTheme.headlineSmall),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Online-Abgleich für BPM und Cover'),
+        subtitle: const Text(
+          'Optional: Titel und Interpret (ggf. Spieldauer) werden an '
+          'Deezer, Apple/iTunes, MusicBrainz/Cover Art Archive und ggf. '
+          'einen konfigurierten Amazon-Cover-Dienst übermittelt. '
+          'Lokale Analyse und gespeicherte Cover bleiben verfügbar.',
+        ),
+        value: _onlineMetadataEnabled ?? false,
+        onChanged: _onlineMetadataEnabled == null || _savingOnlineMetadata
+            ? null
+            : _setOnlineMetadata,
       ),
       const Divider(height: 32),
       Center(

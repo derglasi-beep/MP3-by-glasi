@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'settings_service.dart';
+
 class OnlineBpmResult {
   final double bpm;
   final String source;
@@ -27,6 +29,7 @@ class OnlineBpmService {
   static const _cacheTtl = Duration(days: 30);
   static const _missTtl = Duration(days: 14);
   final HttpClient _client;
+  final SettingsService _settings = SettingsService();
 
   OnlineBpmService({HttpClient? client}) : _client = client ?? HttpClient();
 
@@ -35,6 +38,7 @@ class OnlineBpmService {
     required String artist,
     Duration? duration,
   }) async {
+    if (!await _settings.onlineMetadataEnabled) return null;
     final cleanTitle = _clean(title);
     final cleanArtist = _clean(artist);
     if (cleanTitle.isEmpty || cleanArtist.isEmpty) return null;
@@ -109,6 +113,9 @@ class OnlineBpmService {
   }
 
   Future<Map<String, dynamic>?> _getJson(Uri uri) async {
+    if (!await _settings.onlineMetadataEnabled) {
+      throw StateError('Online-Metadaten sind deaktiviert.');
+    }
     final request = await _client.getUrl(uri).timeout(
       const Duration(seconds: 8),
     );

@@ -24,6 +24,7 @@
 
     <application
         android:label="MP3 by Glasi"
+        android:allowBackup="false"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 
