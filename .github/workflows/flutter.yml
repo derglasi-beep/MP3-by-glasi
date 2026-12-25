@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, feature/artist-album-song-hierarchy-20261111]
+  workflow_dispatch:
 
 jobs:
   analyze:
@@ -22,3 +23,42 @@ jobs:
       - run: flutter test
       # Newer Flutter releases report deprecated UI APIs as informational.
       - run: flutter analyze --no-fatal-infos
+
+  android-apk:
+    name: Android test APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Keep the existing Android project; never regenerate it in CI.
+      - run: flutter build apk --debug
+      - name: Upload installable Android test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mp3-by-glasi-android-test-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify release rejects missing signing credentials
+        working-directory: android
+        shell: bash
+        run: |
+          if [ -f key.properties ]; then
+            echo "Unexpected signing configuration in test workspace"
+            exit 1
+          fi
+          if bash ./gradlew :app:assembleRelease --dry-run > release-signing-check.log 2>&1; then
+            cat release-signing-check.log
+            echo "Release must not build without signing credentials"
+            exit 1
+          fi
+          cat release-signing-check.log
+          grep -F "Release signing requires android/key.properties" release-signing-check.log

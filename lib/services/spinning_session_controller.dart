@@ -31,6 +31,39 @@ class SpinningSessionController {
   final Map<String, SpinningPhase> phaseByTrackId = <String, SpinningPhase>{};
   final HeartRateSensorService heartRateSensor;
   final Map<String, int> maxHeartRatePercentByTrackId;
+  // Session-only: never persisted to the track or library.
+  int? _manualHeartRateTargetPercent;
+
+  int? get manualHeartRateTargetPercent => _manualHeartRateTargetPercent;
+
+  void setManualHeartRateTargetPercent(int? percent) {
+    if (percent != null && (percent < 40 || percent > 100)) {
+      throw RangeError.range(percent, 40, 100, 'percent');
+    }
+    _manualHeartRateTargetPercent = percent;
+  }
+
+  /// Only actually ready audio playback counts as active exercise time.
+  static bool shouldAdvanceTrainingClock(
+    bool playing,
+    ProcessingState state,
+  ) => playing && state == ProcessingState.ready;
+
+  /// Reject readings that predate the current playback interval, are stale,
+  /// future-dated, or outside the valid FIT heart-rate byte range.
+  static bool isUsableHeartRate({
+    required int? bpm,
+    required DateTime? measuredAt,
+    required DateTime now,
+    required DateTime runningSince,
+  }) =>
+      bpm != null &&
+      bpm > 0 &&
+      bpm < 255 &&
+      measuredAt != null &&
+      !measuredAt.isBefore(runningSince) &&
+      !measuredAt.isAfter(now) &&
+      now.difference(measuredAt) <= const Duration(seconds: 4);
 
   Duration _offset = Duration.zero;
   DateTime? _runningSince;
@@ -40,18 +73,34 @@ class SpinningSessionController {
   StreamSubscription<Track?>? _trackSub;
   StreamSubscription<PlayerState>? _playerStateSub;
   Timer? _statsTimer;
-  final DateTime startedAt = DateTime.now();
+  final DateTime _createdAt = DateTime.now();
+  DateTime? _firstPlaybackAt;
+  DateTime? _finishedAt;
+  Duration _actualPlayback = Duration.zero;
+  final List<int> _timerTransitions = [];
+  DateTime get startedAt => _firstPlaybackAt ?? _createdAt;
+
+  void _startRunning({bool recordTransition = true}) {
+    final now = DateTime.now();
+    _firstPlaybackAt ??= now;
+    _runningSince = now;
+    if (recordTransition) {
+      _timerTransitions.add(now.difference(startedAt).inSeconds);
+    }
+  }
   final Set<String> _heardTrackIds = <String>{};
   final Map<String, Track> _heardTracks = <String, Track>{};
   final Map<int, int> _zoneSeconds = <int, int>{};
   int _aboveTargetSeconds = 0;
   int _targetMeasuredSeconds = 0;
   int _heartRateSamples = 0;
+  final List<SpinningHeartRateSample> _pulseTimeline = [];
   int _heartRateTotal = 0;
   int? _heartRateMax;
   late final bool _previousShuffle;
   late final LoopMode _previousLoopMode;
   bool _historySaved = false;
+  Future<void>? _historySaveInFlight;
   bool completed = false;
   bool ended = false;
 
@@ -86,13 +135,17 @@ class SpinningSessionController {
     player.shuffle = false;
     player.loopMode = LoopMode.off;
     player.onTrackCompleted = _onTrackCompleted;
+    player.onSessionCrossfadeTarget = _nextCrossfadeTarget;
     _trackSub = player.currentTrackStream.listen((_) {
       _syncWindowToCurrentTrack();
     });
     _syncWindowToCurrentTrack();
 
-    if (player.audio.playing) {
-      _runningSince = DateTime.now();
+    if (shouldAdvanceTrainingClock(
+      player.audio.playing,
+      player.audio.processingState,
+    )) {
+      _startRunning();
     }
 
     _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -108,17 +161,36 @@ class SpinningSessionController {
       final sensorState = heartRateSensor.state;
       final bpm = sensorState.bpm;
       final measuredAt = sensorState.measuredAt;
-      final measurementIsFresh = measuredAt != null &&
-          DateTime.now().difference(measuredAt) <= const Duration(seconds: 4);
-      if (sensorState.status != HeartRateSensorStatus.connected ||
+      final now = DateTime.now();
+      final runningSince = _runningSince;
+      if (runningSince == null ||
+          sensorState.status != HeartRateSensorStatus.connected ||
           bpm == null ||
-          bpm <= 0 ||
-          !measurementIsFresh) {
+          !isUsableHeartRate(
+            bpm: bpm,
+            measuredAt: measuredAt,
+            now: now,
+            runningSince: runningSince,
+          )) {
         return;
       }
 
       _heartRateSamples++;
       _heartRateTotal += bpm;
+      // Preserve actual sensor readings at most every 5 seconds to keep
+      // historical FIT/TCX exports useful without unbounded data growth.
+      final sampleSeconds = (_actualPlayback + now.difference(runningSince)).inSeconds;
+      if (bpm < 255 &&
+          (_pulseTimeline.isEmpty ||
+              sampleSeconds - _pulseTimeline.last.secondsFromStart >= 5)) {
+        _pulseTimeline.add(
+          SpinningHeartRateSample(
+            secondsFromStart: sampleSeconds,
+            bpm: bpm,
+            wallSecondsFromStart: now.difference(startedAt).inSeconds,
+          ),
+        );
+      }
       if (_heartRateMax == null || bpm > _heartRateMax!) {
         _heartRateMax = bpm;
       }
@@ -130,16 +202,10 @@ class SpinningSessionController {
 
       final max = maxHeartRate;
       if (max != null && max > 0) {
-        final ceiling = current == null
-            ? null
-            : maxPercentForTrack(current);
-        final phaseCeiling = _targetCeilingAt(elapsed);
-        final effectiveCeiling = ceiling ?? phaseCeiling;
-        if (effectiveCeiling != null) {
-          _targetMeasuredSeconds++;
-          if (bpm / max * 100 > effectiveCeiling) {
-            _aboveTargetSeconds++;
-          }
+        final sessionCeiling = currentEffectiveHeartRateRange.max;
+        _targetMeasuredSeconds++;
+        if (bpm / max * 100 > sessionCeiling) {
+          _aboveTargetSeconds++;
         }
       }
     });
@@ -150,9 +216,13 @@ class SpinningSessionController {
         return;
       }
 
-      if (state.playing) {
-        if (_runningSince == null && elapsed < plan.duration) {
-          _runningSince = DateTime.now();
+      // Playing is merely an intent during loading/buffering. Only actual
+      // ready playback advances the training clock or accumulates HR stats.
+      if (shouldAdvanceTrainingClock(state.playing, state.processingState)) {
+        // Song-controlled sessions may run past the planned duration.
+        // Pausing and resuming must not permanently freeze that elapsed time.
+        if (_runningSince == null) {
+          _startRunning();
         }
       } else {
         _commitRunningTime();
@@ -167,6 +237,32 @@ class SpinningSessionController {
     return since == null
         ? _offset
         : _offset + DateTime.now().difference(since);
+  }
+
+  /// Custom segments in the exact order of the non-empty phase windows.
+  static List<CustomBpmSegment> activeCustomSegmentsFor(
+    SpinningPlan plan,
+    CustomBpmProfile? profile,
+  ) {
+    if (profile == null) return const [];
+    final times = SpinningPlaylistService()
+        .scaledCustomSegmentDurations(profile, plan.duration);
+    return [
+      for (var i = 0; i < times.length && i < profile.segments.length; i++)
+        if (times[i] > Duration.zero) profile.segments[i],
+    ];
+  }
+
+  /// Shared HF range resolution for planning, live charts and statistics.
+  static ({int min, int max}) heartRateRangeForWindow({
+    required SpinningTrainingProfile profile,
+    required SpinningPhase phase,
+    CustomBpmSegment? segment,
+  }) {
+    final standard = SpinningPlaylistService.heartRateRange(profile, phase);
+    final min = segment?.minHeartRatePercent ?? standard.min;
+    final max = segment?.maxHeartRatePercent ?? standard.max;
+    return min <= max ? (min: min, max: max) : (min: max, max: min);
   }
 
   static List<SpinningPhaseWindow> phaseWindowsFor(
@@ -221,6 +317,7 @@ class SpinningSessionController {
       for (final phase in const <SpinningPhase>[
         SpinningPhase.warmup,
         SpinningPhase.build,
+        SpinningPhase.recovery,
         SpinningPhase.load,
         SpinningPhase.peak,
         SpinningPhase.cooldown,
@@ -255,6 +352,7 @@ class SpinningSessionController {
   static String _phaseLabel(SpinningPhase phase) => switch (phase) {
         SpinningPhase.warmup => 'Warm-up',
         SpinningPhase.build => 'Aufbau',
+        SpinningPhase.recovery => 'Erholung',
         SpinningPhase.load => 'Belastung',
         SpinningPhase.peak => 'Peak',
         SpinningPhase.cooldown => 'Cool-down',
@@ -297,12 +395,31 @@ class SpinningSessionController {
   TimedIntervalStep? get nextTimedStep =>
       usesTimedIntervals ? timedSchedule.nextAfter(elapsed) : null;
 
-  ({int min, int max}) get currentHeartRateRange =>
-      SpinningPlaylistService.heartRateRange(
-        trainingProfile,
-        usesTimedIntervals
-            ? (currentTimedStep?.phase ?? SpinningPhase.cooldown)
-            : currentPhaseWindow.phase,
+  /// Phase-specific HF target, including custom segment bounds.
+  /// When music extends beyond a planned boundary, the active song phase
+  /// (not the wall-clock phase) still governs the target.
+  ({int min, int max}) get currentHeartRateRange {
+    final phase = currentPhaseWindow.phase;
+    final standard = SpinningPlaylistService.heartRateRange(
+      trainingProfile,
+      phase,
+    );
+    if (usesTimedIntervals || customProfile == null) return standard;
+    final segments = activeCustomSegmentsFor(plan, customProfile);
+    if (_activeWindowIndex >= segments.length) return standard;
+    final segment = segments[_activeWindowIndex];
+    if (segment.phase != phase) return standard;
+    return heartRateRangeForWindow(
+      profile: trainingProfile, phase: phase, segment: segment,
+    );
+  }
+
+  /// The single effective target shared by the UI and session statistics.
+  ({int min, int max}) get currentEffectiveHeartRateRange =>
+      SpinningPlaylistService.effectiveHeartRateRange(
+        phaseRange: currentHeartRateRange,
+        trackMaxPercent: maxPercentForTrack(player.currentTrack),
+        manualMaxPercent: _manualHeartRateTargetPercent,
       );
 
   SpinningPhaseWindow get currentPhaseWindow {
@@ -345,7 +462,8 @@ class SpinningSessionController {
           : trainingProfile == SpinningTrainingProfile.interval &&
                   customProfile == null
               ? switch (activePhase) {
-                  SpinningPhase.build => 'Aktive Erholung',
+                  SpinningPhase.build => 'Aufbau',
+                  SpinningPhase.recovery => 'Erholung',
                   SpinningPhase.peak => 'Schnelles Intervall',
                   SpinningPhase.load => 'Bergfahrt',
                   _ => _phaseLabel(activePhase),
@@ -355,6 +473,15 @@ class SpinningSessionController {
       end: window.end,
       nextPhase: next,
     );
+  }
+
+  // Preview only: don't call _onTrackCompleted here, because reaching the
+  // end of a session can complete a workout and record its statistics.
+  // Leave the final song to finish naturally instead of ending early.
+  int? _nextCrossfadeTarget(int currentIndex) {
+    if (completed || ended) return null;
+    final nextIndex = currentIndex + 1;
+    return nextIndex < player.queue.length ? nextIndex : null;
   }
 
   // A natural ending (and a manual Next command) always advances to the
@@ -371,7 +498,7 @@ class SpinningSessionController {
       unawaited(complete());
       return -1;
     }
-    _commitRunningTime(); // Preserve elapsed song overrun.
+    // Keep the real-time training clock running across an overlap.
     return previousIndex + 1;
   }
 
@@ -393,10 +520,18 @@ class SpinningSessionController {
       currentPhaseWindow.nextPhase != null &&
       phaseRemaining == Duration.zero;
 
-  void _commitRunningTime() {
+  void _commitRunningTime({bool recordTransition = true}) {
     final runningSince = _runningSince;
     if (runningSince == null) return;
-    _offset += DateTime.now().difference(runningSince);
+    final now = DateTime.now();
+    final segment = now.difference(runningSince);
+    if (recordTransition) {
+      _timerTransitions.add(now.difference(startedAt).inSeconds);
+    }
+    if (!segment.isNegative) {
+      _offset += segment;
+      _actualPlayback += segment;
+    }
     _runningSince = null;
   }
 
@@ -421,24 +556,6 @@ class SpinningSessionController {
     phaseByTrackId.remove(track.id);
   }
 
-  int? _targetCeilingAt(Duration position) {
-    if (usesTimedIntervals) {
-      final phase = timedSchedule.stepAt(position)?.phase;
-      return phase == null ? null : _standardPhaseCeiling(phase);
-    }
-    final profile = customProfile;
-    if (profile != null &&
-        _activeWindowIndex < profile.segments.length) {
-      final segment = profile.segments[_activeWindowIndex];
-      return segment.maxHeartRatePercent ??
-          _standardPhaseCeiling(segment.phase);
-    }
-    return _standardPhaseCeiling(currentPhaseWindow.phase);
-  }
-
-  int _standardPhaseCeiling(SpinningPhase phase) =>
-      SpinningPlaylistService.heartRateRange(trainingProfile, phase).max;
-
   int? _zoneForHeartRate(int bpm) {
     final max = maxHeartRate;
     if (max == null || max <= 0) return null;
@@ -452,10 +569,25 @@ class SpinningSessionController {
 
   Future<void> _saveHistory({required bool wasCompleted}) async {
     if (_historySaved) return;
-    final seconds = elapsed.inSeconds;
+    final pending = _historySaveInFlight;
+    if (pending != null) {
+      await pending;
+      return;
+    }
+    final save = _writeHistory(wasCompleted: wasCompleted);
+    _historySaveInFlight = save;
+    try {
+      await save;
+      _historySaved = true;
+    } finally {
+      _historySaveInFlight = null;
+    }
+  }
+
+  Future<void> _writeHistory({required bool wasCompleted}) async {
+    final seconds = _actualPlayback.inSeconds;
     if (seconds < 30) return;
 
-    _historySaved = true;
     final average = _heartRateSamples == 0
         ? null
         : (_heartRateTotal / _heartRateSamples).round();
@@ -474,6 +606,8 @@ class SpinningSessionController {
         id: startedAt.microsecondsSinceEpoch.toString(),
         startedAt: startedAt,
         durationSeconds: seconds,
+        timerTransitions: List.unmodifiable(_timerTransitions),
+        elapsedSeconds: (_finishedAt ?? DateTime.now()).difference(startedAt).inSeconds,
         averageHeartRate: average,
         maxHeartRate: _heartRateMax,
         configuredMaxHeartRate: maxHeartRate,
@@ -484,6 +618,7 @@ class SpinningSessionController {
             zone: _zoneSeconds[zone] ?? 0,
         },
         tracks: tracks,
+        heartRateSamples: List.unmodifiable(_pulseTimeline),
         completed: wasCompleted,
       ),
     );
@@ -491,39 +626,50 @@ class SpinningSessionController {
 
   void jumpTo(Duration position) {
     final wasRunning = isRunning;
-    _runningSince = null;
-    // Never make real elapsed time jump backwards on a manual phase skip.
+    // Preserve all music playback time already accumulated. Clearing the
+    // running timestamp first silently discarded the current running segment.
+    _commitRunningTime(recordTransition: !wasRunning);
+    // A manual phase skip can only move time forward.
     if (position > _offset) _offset = position;
     _syncWindowToCurrentTrack();
     if (wasRunning && !ended && !completed) {
-      _runningSince = DateTime.now();
+      _startRunning(recordTransition: false);
     }
   }
 
   void _releasePlayerControl() {
     if (player.onTrackCompleted == _onTrackCompleted) {
       player.onTrackCompleted = null;
+      player.onSessionCrossfadeTarget = null;
       player.shuffle = _previousShuffle;
       player.loopMode = _previousLoopMode;
     }
   }
 
   Future<void> complete() async {
-    if (completed || ended) return;
+    if (completed || ended) {
+      await _saveHistory(wasCompleted: completed);
+      return;
+    }
     _commitRunningTime();
     completed = true;
+    _finishedAt = DateTime.now();
     _releasePlayerControl();
     await player.pause();
     await _saveHistory(wasCompleted: true);
   }
 
   Future<void> end() async {
-    if (ended) return;
+    if (ended) {
+      await _saveHistory(wasCompleted: completed);
+      return;
+    }
     ended = true;
     _releasePlayerControl();
     _commitRunningTime();
+    _finishedAt ??= DateTime.now();
     await player.pause();
-    await _saveHistory(wasCompleted: false);
+    await _saveHistory(wasCompleted: completed);
   }
 
   Future<void> dispose() async {

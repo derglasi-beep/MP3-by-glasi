@@ -17,37 +17,107 @@ class MusicScanner {
     Iterable<File> files, {
     void Function(int done, int total)? onProgress,
     bool loadArtwork = true,
+    bool networkOptimized = false,
+    Map<String, Track> knownTracks = const <String, Track>{},
   }) async {
     final candidates = files
         .where((file) => extensions.contains(_extension(file.path)))
         .toList(growable: false);
     final result = <Track>[];
+    // Cheap file stats avoid reopening unchanged audio files. Legacy
+    // tracks without a fingerprint and tracks missing duration are retried.
+    final pending = <File>[];
+    final stamps = <String, FileStat>{};
+    for (var start = 0; start < candidates.length; start += 24) {
+      final batch = candidates.skip(start).take(24);
+      final stats = await Future.wait(batch.map((file) async {
+        try {
+          return await file.stat();
+        } on FileSystemException {
+          return null;
+        }
+      }));
+      var index = 0;
+      for (final file in batch) {
+        final stat = stats[index++];
+        final known = knownTracks[file.path];
+        if (stat == null || stat.type != FileSystemEntityType.file) {
+          if (known != null) {
+            result.add(known);
+          } else {
+            pending.add(file);
+          }
+          continue;
+        }
+        stamps[file.path] = stat;
+        if (known != null && known.duration != null &&
+            known.sourceModifiedMs == stat.modified.millisecondsSinceEpoch &&
+            known.sourceSize == stat.size) {
+          result.add(known);
+        } else {
+          pending.add(file);
+        }
+      }
+    }
+
+    Track merge(Track fresh, bool readSucceeded) {
+      final known = knownTracks[fresh.path];
+      if (!readSucceeded && known != null) return known;
+      final stat = stamps[fresh.path];
+      final merged = known == null ? fresh : Track(
+        id: known.id, path: fresh.path, title: fresh.title,
+        artist: fresh.artist, album: fresh.album,
+        year: fresh.year, trackNumber: fresh.trackNumber ?? known.trackNumber,
+        duration: fresh.duration ?? known.duration,
+        bpm: known.bpm, bpmConfidence: known.bpmConfidence,
+        bpmManual: known.bpmManual, artwork: fresh.artwork ?? known.artwork,
+      );
+      return readSucceeded && stat != null ? merged.copyWith(
+        sourceModifiedMs: stat.modified.millisecondsSinceEpoch,
+        sourceSize: stat.size,
+      ) : merged;
+    }
+    onProgress?.call(result.length, candidates.length);
 
     // On desktop we deliberately skip artwork during the initial import.
     // Reading metadata in batches avoids starting one isolate per track,
     // which becomes extremely expensive for libraries with 10k+ files.
-    if (!loadArtwork && candidates.isNotEmpty) {
-      const batchSize = 96;
-      for (var start = 0; start < candidates.length; start += batchSize) {
-        final end = (start + batchSize).clamp(0, candidates.length);
-        final paths = <String>[
-          for (var i = start; i < end; i++) candidates[i].path,
-        ];
-        final snapshots = await Isolate.run(() => _readMetadataBatch(paths));
-
-        for (var i = 0; i < paths.length; i++) {
-          final path = paths[i];
-          final snapshot = snapshots[i];
-          result.add(_trackFromMetadataSnapshot(path, snapshot));
+    if (!loadArtwork && pending.isNotEmpty) {
+      // Remote reads can take seconds per file. Smaller batches allow regular
+      // progress updates, while two workers overlap network I/O without
+      // flooding a NAS with hundreds of simultaneous metadata requests.
+      final batchSize = networkOptimized ? 12 : 96;
+      final workers = networkOptimized ? 2 : 1;
+      for (var start = 0; start < pending.length;
+          start += batchSize * workers) {
+        final jobs = <Future<List<Map<String, Object?>?>>>[];
+        final pathBatches = <List<String>>[];
+        for (var worker = 0; worker < workers; worker++) {
+          final from = start + worker * batchSize;
+          if (from >= pending.length) break;
+          final to = (from + batchSize).clamp(0, pending.length);
+          final paths = <String>[
+            for (var i = from; i < to; i++) pending[i].path,
+          ];
+          pathBatches.add(paths);
+          jobs.add(Isolate.run(() => _readMetadataBatch(paths)));
         }
-
-        onProgress?.call(end, candidates.length);
+        final snapshotsByBatch = await Future.wait(jobs);
+        for (var batch = 0; batch < pathBatches.length; batch++) {
+          final paths = pathBatches[batch];
+          final snapshots = snapshotsByBatch[batch];
+          for (var i = 0; i < paths.length; i++) {
+            result.add(merge(_trackFromMetadataSnapshot(paths[i], snapshots[i]), snapshots[i] != null));
+          }
+        }
+        onProgress?.call(result.length, candidates.length);
         await Future<void>.delayed(Duration.zero);
       }
     } else {
-      for (var i = 0; i < candidates.length; i++) {
-        result.add(await _readTrack(candidates[i], loadArtwork: loadArtwork));
-        onProgress?.call(i + 1, candidates.length);
+      for (var i = 0; i < pending.length; i++) {
+        final (track, succeeded) = await _readTrack(pending[i], loadArtwork: loadArtwork);
+        result.add(merge(track, succeeded));
+        onProgress?.call(result.length, candidates.length);
         if (i % 8 == 7) {
           await Future<void>.delayed(Duration.zero);
         }
@@ -67,6 +137,7 @@ class MusicScanner {
     bool loadArtwork = true,
     void Function(int found)? onDiscoveryProgress,
     void Function(int done, int total)? onMetadataProgress,
+    Map<String, Track> knownTracks = const <String, Track>{},
   }) async {
     final root = Directory(path);
     if (!await root.exists()) {
@@ -75,6 +146,7 @@ class MusicScanner {
 
     final files = <File>[];
     final pending = <Directory>[root];
+    final discoveryTimer = Stopwatch()..start();
 
     while (pending.isNotEmpty) {
       final directory = pending.removeLast();
@@ -85,7 +157,10 @@ class MusicScanner {
           } else if (entity is File &&
               extensions.contains(_extension(entity.path))) {
             files.add(entity);
-            onDiscoveryProgress?.call(files.length);
+            if (discoveryTimer.elapsedMilliseconds >= 120) {
+              onDiscoveryProgress?.call(files.length);
+              discoveryTimer.reset();
+            }
           }
         }
       } on FileSystemException {
@@ -95,9 +170,14 @@ class MusicScanner {
       }
     }
 
+    // Always publish the final discovery count, including small folders.
+    onDiscoveryProgress?.call(files.length);
+    final normalized = path.replaceAll('\\', '/');
     return scanFiles(
       files,
       loadArtwork: loadArtwork,
+      networkOptimized: Platform.isWindows && normalized.startsWith('//'),
+      knownTracks: knownTracks,
       onProgress: onMetadataProgress,
     );
   }
@@ -106,7 +186,7 @@ class MusicScanner {
     return Isolate.run(() => _readArtworkSnapshot(path));
   }
 
-  Future<Track> _readTrack(
+  Future<(Track, bool)> _readTrack(
     File file, {
     required bool loadArtwork,
   }) async {
@@ -115,12 +195,12 @@ class MusicScanner {
     );
 
     if (snapshot == null) {
-      return Track(
+      return (Track(
         id: file.path,
         path: file.path,
         title: _filename(file.path),
         artwork: loadArtwork ? await _folderArtwork(file) : null,
-      );
+      ), false);
     }
 
     Uint8List? artwork = snapshot['artwork'] as Uint8List?;
@@ -128,7 +208,7 @@ class MusicScanner {
       artwork ??= await _folderArtwork(file);
     }
 
-    return Track(
+    return (Track(
       id: file.path,
       path: file.path,
       title: snapshot['title'] as String? ?? _filename(file.path),
@@ -139,7 +219,7 @@ class MusicScanner {
           ? null
           : Duration(milliseconds: snapshot['durationMs'] as int),
       artwork: artwork,
-    );
+    ), true);
   }
 
   Future<Uint8List?> _folderArtwork(File audioFile) {

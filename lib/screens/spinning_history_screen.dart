@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../services/export_file_service.dart';
+import '../services/spinning_activity_export_service.dart';
+import '../services/spreadsheet_csv.dart';
+import '../services/spinning_period_stats.dart';
 import '../services/spinning_session_history_service.dart';
+import '../widgets/spinning_history_heart_rate_chart.dart';
 
 class SpinningHistoryScreen extends StatefulWidget {
   const SpinningHistoryScreen({super.key});
@@ -78,16 +82,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
     return bestZone;
   }
 
-  String _csvCell(Object? value) {
-    final text = value?.toString() ?? '';
-    if (text.contains(';') ||
-        text.contains('"') ||
-        text.contains('\n') ||
-        text.contains('\r')) {
-      return '"${text.replaceAll('"', '""')}"';
-    }
-    return text;
-  }
+  String _csvCell(Object? value) => SpreadsheetCsv.cell(value);
 
   String _sessionCsv(SpinningSessionHistoryEntry entry) {
     final totalZoneSeconds = entry.zoneSeconds.values
@@ -99,6 +94,10 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ['Notiz', entry.note],
       ['Status', entry.completed ? 'abgeschlossen' : 'beendet'],
       ['Dauer', _duration(entry.durationSeconds)],
+      if (entry.pauseSeconds != null) ...[
+        ['Gesamtdauer', _duration(entry.totalElapsedSeconds)],
+        ['Unterbrechungen', _duration(entry.pauseSeconds!)],
+      ],
       ['HFmax', entry.configuredMaxHeartRate],
       ['Ø Puls bpm', entry.averageHeartRate],
       [
@@ -129,8 +128,6 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ['HF-Ziel ausgewertet', entry.targetMeasuredSeconds == null ? null : _duration(entry.targetMeasuredSeconds!)],
       [
         'HF Abdeckung %',
-        'Über HF-Ziel',
-        'HF-Ziel ausgewertet',
         entry.durationSeconds <= 0
             ? 0
             : (totalZoneSeconds / entry.durationSeconds * 100)
@@ -154,6 +151,18 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ['Titel', 'Interpret'],
       for (final track in entry.tracks) [track.title, track.artist],
     ];
+    // Detailed readings are available in the same CSV after the summary;
+    // a legacy session explicitly shows that no pulse timeline exists.
+    final timeline = SpinningActivityExportService().pulseTimelineCsv(entry);
+    rows.add([]);
+    if (entry.heartRateSamples.isEmpty) {
+      rows.add(['Pulsverlauf', 'Keine zeitlichen Pulsmesswerte gespeichert']);
+    } else {
+      rows.add(['Pulsverlauf · echte HF-Sensordaten']);
+      for (final line in timeline.split('\r\n')) {
+        rows.add(line.split(';'));
+      }
+    }
 
     return rows
         .map((row) => row.map(_csvCell).join(';'))
@@ -163,6 +172,56 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
   Future<void> _exportSession(
     SpinningSessionHistoryEntry entry,
   ) async {
+    final pulseCount = entry.heartRateSamples.length;
+    final zoneSeconds = entry.zoneSeconds.values
+        .fold<int>(0, (total, seconds) => total + seconds);
+    final detailText = pulseCount > 0
+        ? '$pulseCount echte Pulsmesspunkte'
+            '${zoneSeconds > 0 ? ' · HF-Zonen erfasst' : ''}'
+        : zoneSeconds > 0
+            ? 'HF-Zonen und Durchschnitt, kein historischer Pulsverlauf'
+            : 'Nur Trainingszusammenfassung ohne Pulsverlauf';
+    final format = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Trainingsdaten exportieren'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, 'fit'),
+            child: ListTile(
+              leading: const Icon(Icons.monitor_heart_outlined),
+              title: const Text('FIT · Trainingsdatei'),
+              subtitle: Text(detailText),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, 'tcx'),
+            child: const ListTile(
+              leading: Icon(Icons.route_outlined),
+              title: Text('TCX · Trainingsdatei'),
+              subtitle: Text('Aktivität mit Dauer und HF-Zusammenfassung'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, 'csv'),
+            child: const ListTile(
+              leading: Icon(Icons.table_chart_outlined),
+              title: Text('CSV · Auswertung'),
+              subtitle: Text('Zonen, Titel und Trainingsstatistik'),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 6, 20, 10),
+            child: Text(
+              'FIT/TCX enthalten die vorhandenen Trainingssummen, '
+              'keine erfundenen HF-Einzelmessungen oder GPS-Daten. '
+              'Ein Import als Aktivität hängt von der Ziel-App ab.',
+            ),
+          ),
+        ],
+      ),
+    );
+    if (format == null || !mounted) return;
     try {
       final local = entry.startedAt.toLocal();
       final date =
@@ -171,24 +230,37 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
           '${local.day.toString().padLeft(2, '0')}_'
           '${local.hour.toString().padLeft(2, '0')}-'
           '${local.minute.toString().padLeft(2, '0')}';
-      final csv = _sessionCsv(entry);
-      final encoded = utf8.encode(csv);
-      final bytes = Uint8List.fromList(<int>[0xEF, 0xBB, 0xBF, ...encoded]);
+      final exporter = SpinningActivityExportService();
+      final Uint8List bytes;
+      if (format == 'fit') {
+        bytes = exporter.fit(entry);
+      } else if (format == 'tcx') {
+        bytes = Uint8List.fromList(utf8.encode(exporter.tcx(entry)));
+      } else {
+        bytes = Uint8List.fromList([
+          0xEF,
+          0xBB,
+          0xBF,
+          ...utf8.encode(_sessionCsv(entry)),
+        ]);
+      }
 
-      final path = await FilePicker.platform.saveFile(
-        dialogTitle: 'Spinning-Session exportieren',
-        fileName: 'MP3-by-Glasi-Spinning-$date.csv',
-        type: FileType.custom,
-        allowedExtensions: const ['csv'],
+      final path = await ExportFileService.save(
+        dialogTitle: 'Spinning-Session als ${format.toUpperCase()} exportieren',
+        fileName: 'MP3-by-Glasi-Spinning-$date.$format',
+        extension: format,
         bytes: bytes,
       );
 
-      if (!mounted || path == null) return;
+      if (path == null) return;
+      if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('Session wurde als CSV exportiert.'),
+          SnackBar(
+            content: Text(
+              'Session wurde als ${format.toUpperCase()} exportiert.',
+            ),
           ),
         );
     } catch (error) {
@@ -197,7 +269,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text('CSV-Export fehlgeschlagen: $error'),
+            content: Text('Trainingsexport fehlgeschlagen: $error'),
           ),
         );
     }
@@ -220,6 +292,8 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         'Max Puls % HFmax',
         'HF erfasst',
         'HF Abdeckung %',
+        'Über HF-Ziel',
+        'HF-Ziel ausgewertet',
         'Zone 1 Zeit',
         'Zone 1 %',
         'Zone 2 Zeit',
@@ -302,15 +376,15 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
           '${now.month.toString().padLeft(2, '0')}-'
           '${now.day.toString().padLeft(2, '0')}';
 
-      final path = await FilePicker.platform.saveFile(
+      final path = await ExportFileService.save(
         dialogTitle: 'Alle Spinning-Sessions exportieren',
         fileName: 'MP3-by-Glasi-Spinning-Historie-$date.csv',
-        type: FileType.custom,
-        allowedExtensions: const ['csv'],
+        extension: 'csv',
         bytes: bytes,
       );
 
-      if (!mounted || path == null) return;
+      if (path == null) return;
+      if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -511,7 +585,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
 
           return ListView.separated(
             padding: const EdgeInsets.all(14),
-            itemCount: entries.length + 3,
+            itemCount: entries.length + 4,
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (_, index) {
               if (index == 0) {
@@ -537,6 +611,9 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
               }
 
               if (index == 2) {
+                return _PeriodComparisonCard(entries: entries, durationText: _duration);
+              }
+              if (index == 3) {
                 return SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
@@ -549,7 +626,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                 );
               }
 
-              final entry = entries[index - 3];
+              final entry = entries[index - 4];
               final totalZoneSeconds = entry.zoneSeconds.values
                   .fold<int>(0, (sum, value) => sum + value);
               final dominantZone = _dominantZone(entry.zoneSeconds);
@@ -620,9 +697,21 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                       children: [
                         _SummaryChip(
                           icon: Icons.timer_outlined,
-                          label: 'Dauer',
+                          label: 'Aktiv',
                           value: _duration(entry.durationSeconds),
                         ),
+                        if (entry.pauseSeconds != null) ...[
+                          _SummaryChip(
+                            icon: Icons.schedule,
+                            label: 'Gesamt',
+                            value: _duration(entry.totalElapsedSeconds),
+                          ),
+                          _SummaryChip(
+                            icon: Icons.pause_circle_outline,
+                            label: 'Unterbrechungen',
+                            value: _duration(entry.pauseSeconds!),
+                          ),
+                        ],
                         _SummaryChip(
                           icon: Icons.monitor_heart_outlined,
                           label: 'HF erfasst',
@@ -678,6 +767,12 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                       ),
                       const SizedBox(height: 14),
                     ],
+                    SpinningHistoryHeartRateChart(
+                      samples: entry.heartRateSamples,
+                      durationSeconds: entry.durationSeconds,
+                      averageHeartRate: entry.averageHeartRate,
+                    ),
+                    const SizedBox(height: 16),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
@@ -705,7 +800,7 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                       child: OutlinedButton.icon(
                         onPressed: () => _exportSession(entry),
                         icon: const Icon(Icons.download_outlined),
-                        label: const Text('Session als CSV exportieren'),
+                        label: const Text('Session exportieren · FIT / TCX / CSV'),
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -1039,6 +1134,156 @@ class _ZoneRow extends StatelessWidget {
           width: 64,
           child: Text(durationText, textAlign: TextAlign.right),
         ),
+      ],
+    );
+  }
+}
+
+class _PeriodComparisonCard extends StatelessWidget {
+  final List<SpinningSessionHistoryEntry> entries;
+  final String Function(int) durationText;
+  const _PeriodComparisonCard({
+    required this.entries, required this.durationText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    Widget column(String label, SpinningPeriodStats stats) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.labelMedium),
+            Text('${stats.sessionCount} Sessions',
+                style: Theme.of(context).textTheme.titleMedium),
+            Text('Aktiv: ${durationText(stats.activeSeconds)}'),
+            Text('${stats.completedCount} abgeschlossen'),
+            Text(stats.averageHeartRate == null
+                ? 'Ø Puls: —'
+                : 'Ø Puls: ${stats.averageHeartRate} bpm'),
+          ],
+        ),
+      ),
+    );
+    Widget comparison(String title, SpinningPeriodComparison stats) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleSmall),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          column('Aktuell', stats.current),
+          column('Vorheriger Zeitraum', stats.previous),
+        ]),
+      ],
+    );
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.calendar_month_outlined),
+        title: const Text('Wochen- und Monatsvergleich'),
+        subtitle: const Text('Gespeicherte Trainings'),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        children: [
+          comparison('Kalenderwoche (Mo–So)',
+              SpinningPeriodComparison.week(entries, now)),
+          const Divider(),
+          comparison('Kalendermonat',
+              SpinningPeriodComparison.month(entries, now)),
+          const Divider(),
+          _WeeklyHistoryChart(
+            weeks: SpinningWeeklyStats.recent(entries, now),
+            durationText: durationText,
+          ),
+          const Text('Laufende Zeiträume sind noch unvollständig. '
+              'Zuordnung nach Trainingsbeginn. Ø Puls nach erfasster HF-Zonenzeit gewichtet.'),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Bars have a common zero baseline per metric. Unknown pulse is not zero.
+class _WeeklyHistoryChart extends StatefulWidget {
+  final List<SpinningWeeklyStats> weeks;
+  final String Function(int) durationText;
+  const _WeeklyHistoryChart({required this.weeks, required this.durationText});
+
+  @override
+  State<_WeeklyHistoryChart> createState() => _WeeklyHistoryChartState();
+}
+
+class _WeeklyHistoryChartState extends State<_WeeklyHistoryChart> {
+  int _metric = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    int? value(SpinningWeeklyStats week) => switch (_metric) {
+      0 => week.stats.activeSeconds,
+      1 => week.stats.sessionCount,
+      _ => week.stats.averageHeartRate,
+    };
+    String format(int? number) => number == null
+        ? '—'
+        : switch (_metric) {
+            0 => widget.durationText(number),
+            1 => number.toString(),
+            _ => '$number bpm',
+          };
+    final values = widget.weeks.map(value).toList(growable: false);
+    final maximum = values.fold<int>(1, (max, number) =>
+        number != null && number > max ? number : max);
+    String dateLabel(DateTime date) =>
+        '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Trainingsentwicklung · 8 Wochen', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final (index, label) in ['Trainingszeit', 'Sessions', 'Ø Puls'].indexed)
+              ChoiceChip(
+                label: Text(label),
+                selected: _metric == index,
+                onSelected: (_) => setState(() => _metric = index),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < widget.weeks.length; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              children: [
+                SizedBox(width: 56, child: Text(dateLabel(widget.weeks[i].start),
+                    style: theme.textTheme.bodySmall)),
+                Expanded(
+                  child: Semantics(
+                    label: '${dateLabel(widget.weeks[i].start)}: ${format(values[i])}',
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        minHeight: 12,
+                        value: (values[i] ?? 0) / maximum,
+                        color: i == widget.weeks.length - 1
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.secondary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(width: 76, child: Text(format(values[i]),
+                    textAlign: TextAlign.end, style: theme.textTheme.bodySmall)),
+              ],
+            ),
+          ),
+        const Text('Letzte Zeile: laufende Woche. — = kein auswertbarer Puls.'),
+        const SizedBox(height: 8),
       ],
     );
   }
