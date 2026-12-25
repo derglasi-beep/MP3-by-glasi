@@ -4,7 +4,7 @@
 
 ## Paketbau
 
-Der Workflow **Windows Store MSIX Preparation** baut die vorhandene x64-Windows-Release-Anwendung als MSIX. Bei Pushes mit relevanten Änderungen wird ein **unsigniertes Validierungspaket** mit eindeutig separater Testidentität erstellt. Es dient ausschließlich der technischen Paketprüfung, nicht der Installation auf dem betroffenen Laptop.
+Der Workflow **Windows Store MSIX Preparation** baut die vorhandene x64-Windows-Release-Anwendung als MSIX. Bei Pushes mit relevanten Änderungen wird ein **unsigniertes Einreichungspaket** mit der registrierten Identität erstellt. Der manuelle Modus `validation` bleibt für technische Tests mit separater Identität verfügbar. Beide Pakete sind vor Store-Zertifizierung nicht zur Endanwender-Installation bestimmt.
 
 Das Paket enthält die vollständige Flutter-Release-Ausgabe (EXE, DLLs, Assets und Plugins), drei aus dem vorhandenen App-Icon abgeleitete Logos, ein Desktop-Manifest mit `runFullTrust` sowie eine Abhängigkeit vom Visual-C++-Desktop-Runtimepaket. MakeAppx prüft und entpackt das Paket; alle Nutzdateien werden anschließend per SHA-256 verglichen. Eine CSV listet die Signaturzustände der EXE- und DLL-Dateien. Die CSV ist eine Bestandsaufnahme, kein Sicherheits- oder Zertifizierungsnachweis.
 
@@ -12,9 +12,9 @@ Die Store-Paketversion wird von der pubspec-Buildnummer abgeleitet: beispielswei
 
 ## Was der Projektinhaber erledigen muss
 
-1. Im [Microsoft Store Developer Portal](https://storedeveloper.microsoft.com/) als privater Entwickler registrieren (sofern passend). Microsoft verlangt eine Identitätsprüfung. Keine Passwörter, Ausweisdokumente oder MFA-Codes ins Repository oder in den Chat hochladen.
-2. App-Namen reservieren, bevorzugt **MP3 by Glasi**. In Partner Center unter Produktidentität die exakten Werte für Package/Identity/Name, Package/Identity/Publisher und PublisherDisplayName kopieren.
-3. Den Workflow im Modus `store` manuell mit diesen Werten, reserviertem Anzeigenamen und ggf. einer höheren Paketversion starten. Der Workflow erzeugt ein **unsigniertes Einreichungspaket**. Er meldet sich nicht bei einem Microsoft-Konto an und lädt nichts zu Partner Center hoch.
+1. Erledigt: Im [Microsoft Store Developer Portal](https://storedeveloper.microsoft.com/) als privater Entwickler registrieren (sofern passend). Microsoft verlangt eine Identitätsprüfung. Keine Passwörter, Ausweisdokumente oder MFA-Codes ins Repository oder in den Chat hochladen.
+2. Erledigt: **MP3 by Glasi** bei Microsoft reserviert. Herausgeber: **Glasi Software**. Die exakten öffentlichen Manifestwerte stehen in `installer/windows/msix/store-identity.json`. Store-ID: `9NJFNLS532GJ`.
+3. Den Workflow im Modus `store` mit der registrierten Identität und ggf. einer höheren Paketversion starten. Der Workflow erzeugt ein **unsigniertes Einreichungspaket**. Er meldet sich nicht bei einem Microsoft-Konto an und lädt nichts zu Partner Center hoch.
 4. Eine vollständige Datenschutzerklärung, Supportkontakt, Screenshots, Store-Texte und gegebenenfalls Altersfreigabe vorbereiten. Inhalte vor Einreichung mit dem Projektinhaber abstimmen. Für die eingeschränkte Fähigkeit `runFullTrust` erläutern, dass der Player eine native Flutter-Desktop-Anwendung ist und lokale Audio-Dateien sowie optionale Bluetooth-Sensoren nutzt.
 5. Als erstes Ziel eine private Testgruppe prüfen. Erst nach ausdrücklicher Freigabe und Microsoft-Zertifizierung eine breitere Veröffentlichung vornehmen.
 
@@ -32,7 +32,7 @@ Der Output steht in `dist/msix`. Keine Sicherheitsfunktionen des Rechners abscha
 
 ## Offene Praxistests und Store-Anforderungen
 
-- [ ] Microsoft-Identität und tatsächlich reservierter Name.
+- [x] Microsoft-Identität und tatsächlich reservierter Name.
 - [ ] Installations- und Starttest über den Store auf Windows 11 mit aktiviertem Smart App Control (tatsächlicher Anlass: unsignierte desktop_webview_window_plugin.dll, Fehler 0xc0e90002).
 - [ ] Sicherstellen, dass alle nativen Plugins und Medienbibliotheken auf einem sauberen Windows-System laden; auch WebView2-Verfügbarkeit prüfen.
 - [ ] Musikordner, NAS-Pfade, Musikdatenbank, Wiederherstellung und Audioausgabe.

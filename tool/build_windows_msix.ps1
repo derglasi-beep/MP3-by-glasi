@@ -31,14 +31,25 @@ if ($Mode -eq 'validation') {
     $Publisher = 'CN=Glasi MSIX Validation'
     $PublisherDisplayName = 'Glasi MSIX Validation'
 } else {
+    # Public manifest identity assigned by Microsoft Partner Center.
+    $identityPath = Join-Path $root 'installer\windows\msix\store-identity.json'
+    $registered = Get-Content -LiteralPath $identityPath -Raw | ConvertFrom-Json
+    if ((-not [string]::IsNullOrWhiteSpace($PackageName) -and $PackageName -cne $registered.packageName) -or
+        (-not [string]::IsNullOrWhiteSpace($Publisher) -and $Publisher -cne $registered.publisher) -or
+        (-not [string]::IsNullOrWhiteSpace($PublisherDisplayName) -and $PublisherDisplayName -cne $registered.publisherDisplayName) -or
+        $DisplayName -cne $registered.displayName) {
+        throw 'Store package identity must exactly match the registered product.'
+    }
+    $PackageName = $registered.packageName
+    $Publisher = $registered.publisher
+    $PublisherDisplayName = $registered.publisherDisplayName
+    $DisplayName = $registered.displayName
     if ([string]::IsNullOrWhiteSpace($PackageName) -or
         [string]::IsNullOrWhiteSpace($Publisher) -or
-        [string]::IsNullOrWhiteSpace($PublisherDisplayName)) {
-        throw 'Store mode requires the exact package identity, publisher and publisher display name from Partner Center.'
-    }
-    if ($PackageName -eq 'Glasi.MP3ByGlasi.Validation' -or
+        [string]::IsNullOrWhiteSpace($PublisherDisplayName) -or
+        $PackageName -eq 'Glasi.MP3ByGlasi.Validation' -or
         $Publisher -eq 'CN=Glasi MSIX Validation') {
-        throw 'The validation identity must not be used for Store submission.'
+        throw 'A real registered Store identity is required.'
     }
 }
 if ($PackageName -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]{2,49}$' -or

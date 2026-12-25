@@ -20,20 +20,7 @@ on:
         description: "Validation only, or unsigned package with real Partner Center identity"
         type: choice
         options: [validation, store]
-        default: validation
-      package_name:
-        description: "Exact Partner Center Package/Identity/Name (store mode)"
-        type: string
-      publisher:
-        description: "Exact Partner Center Package/Identity/Publisher (store mode)"
-        type: string
-      publisher_display_name:
-        description: "Exact Partner Center PublisherDisplayName (store mode)"
-        type: string
-      display_name:
-        description: "Reserved Store display name"
-        type: string
-        default: "MP3 by Glasi"
+        default: store
       package_version:
         description: "Optional 4-part version, e.g. 1.0.49.0"
         type: string
@@ -83,18 +70,14 @@ jobs:
       - name: Create and verify unsigned MSIX
         shell: powershell
         env:
-          MSIX_MODE: ${{ inputs.mode || 'validation' }}
-          MSIX_NAME: ${{ inputs.package_name }}
-          MSIX_PUBLISHER: ${{ inputs.publisher }}
-          MSIX_PUBLISHER_DISPLAY: ${{ inputs.publisher_display_name }}
-          MSIX_DISPLAY: ${{ inputs.display_name || 'MP3 by Glasi' }}
+          MSIX_MODE: ${{ inputs.mode || 'store' }}
           MSIX_VERSION: ${{ inputs.package_version }}
         run: |
-          ./tool/build_windows_msix.ps1 -Mode $env:MSIX_MODE -PackageName $env:MSIX_NAME -Publisher $env:MSIX_PUBLISHER -PublisherDisplayName $env:MSIX_PUBLISHER_DISPLAY -DisplayName $env:MSIX_DISPLAY -PackageVersion $env:MSIX_VERSION
+          ./tool/build_windows_msix.ps1 -Mode $env:MSIX_MODE -PackageVersion $env:MSIX_VERSION
       - name: Upload unsigned MSIX and integrity reports
         uses: actions/upload-artifact@v4
         with:
-          name: MP3-by-Glasi-MSIX-${{ inputs.mode || 'validation' }}-UNSIGNED-${{ github.run_number }}
+          name: MP3-by-Glasi-MSIX-${{ inputs.mode || 'store' }}-UNSIGNED-${{ github.run_number }}
           path: dist/msix/*
           if-no-files-found: error
           retention-days: 30
