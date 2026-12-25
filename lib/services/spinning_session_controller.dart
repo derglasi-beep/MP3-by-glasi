@@ -8,6 +8,7 @@ import 'heart_rate_sensor_service.dart';
 import 'spinning_playlist_service.dart';
 import 'spinning_session_history_service.dart';
 import 'timed_interval_schedule.dart';
+import 'training_privacy_service.dart';
 
 typedef SpinningPhaseWindow = ({
   SpinningPhase phase,
@@ -26,7 +27,8 @@ class SpinningSessionController {
   final TimedIntervalPreset intervalPreset;
   final TimedIntervalConfig? intervalConfig;
   late final TimedIntervalSchedule timedSchedule;
-  final int? maxHeartRate;
+  int? _maxHeartRate;
+  int? get maxHeartRate => TrainingPrivacyService.allowed ? _maxHeartRate : null;
   final List<Track> library;
   final Map<String, SpinningPhase> phaseByTrackId = <String, SpinningPhase>{};
   final HeartRateSensorService heartRateSensor;
@@ -112,12 +114,14 @@ class SpinningSessionController {
     this.trainingProfile = SpinningTrainingProfile.cadence,
     this.intervalPreset = TimedIntervalPreset.songs,
     this.intervalConfig,
-    required this.maxHeartRate,
+    required int? maxHeartRate,
     required this.library,
     required this.heartRateSensor,
     Map<String, int> maxHeartRatePercentByTrackId = const {},
-  }) : maxHeartRatePercentByTrackId =
+  }) : _maxHeartRate = TrainingPrivacyService.allowed ? maxHeartRate : null,
+       maxHeartRatePercentByTrackId =
            Map<String, int>.from(maxHeartRatePercentByTrackId) {
+    TrainingPrivacyService.consent.addListener(_privacyChanged);
     for (final selection in plan.selections) {
       phaseByTrackId[selection.track.id] = selection.phase;
     }
@@ -158,6 +162,7 @@ class SpinningSessionController {
         _heardTracks[current.id] = current;
       }
 
+      if (!TrainingPrivacyService.allowed) return;
       final sensorState = heartRateSensor.state;
       final bpm = sensorState.bpm;
       final measuredAt = sensorState.measuredAt;
@@ -228,6 +233,20 @@ class SpinningSessionController {
         _commitRunningTime();
       }
     });
+  }
+
+  void _privacyChanged() {
+    if (TrainingPrivacyService.allowed) return;
+    _maxHeartRate = null;
+    _pulseTimeline.clear();
+    _zoneSeconds.clear();
+    _heartRateSamples = 0;
+    _heartRateTotal = 0;
+    _heartRateMax = null;
+    _aboveTargetSeconds = 0;
+    _targetMeasuredSeconds = 0;
+    _manualHeartRateTargetPercent = null;
+    maxHeartRatePercentByTrackId.clear();
   }
 
   // The music clock tracks real playback time, including any song overrun.
@@ -673,6 +692,7 @@ class SpinningSessionController {
   }
 
   Future<void> dispose() async {
+    TrainingPrivacyService.consent.removeListener(_privacyChanged);
     _releasePlayerControl();
     _commitRunningTime();
     _statsTimer?.cancel();
