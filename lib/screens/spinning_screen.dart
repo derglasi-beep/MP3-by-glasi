@@ -1079,12 +1079,12 @@ class _SpinningScreenState extends State<SpinningScreen> {
   }
 
   Future<void> _editCustomBpmProfile([CustomBpmProfile? existing]) async {
-    if (!await TrainingPrivacyNotice.requireConsent(context) || !mounted) return;
+    var allowHealth = TrainingPrivacyService.allowed;
     final nameController = TextEditingController(
       text: existing?.name ?? 'Intervalltraining',
     );
     final maxHeartRateController = TextEditingController(
-      text: existing?.maxHeartRate?.toString() ?? '',
+      text: allowHealth ? existing?.maxHeartRate?.toString() ?? '' : '',
     );
     final segments = existing == null
         ? <CustomBpmSegment>[
@@ -1346,7 +1346,20 @@ class _SpinningScreenState extends State<SpinningScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  if (!allowHealth)
+                    TextButton.icon(
+                      onPressed: () async {
+                        if (!await TrainingPrivacyNotice.requireConsent(dialogContext) || !dialogContext.mounted) return;
+                        setDialogState(() {
+                          allowHealth = true;
+                          maxHeartRateController.text = existing?.maxHeartRate?.toString() ?? '';
+                        });
+                      },
+                      icon: const Icon(Icons.favorite_outline),
+                      label: const Text('Optional: HFmax aktivieren'),
+                    ),
                   TextField(
+                    enabled: allowHealth && TrainingPrivacyService.allowed,
                     controller: maxHeartRateController,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
@@ -1446,8 +1459,9 @@ class _SpinningScreenState extends State<SpinningScreen> {
 
     final id = existing?.id ??
         DateTime.now().microsecondsSinceEpoch.toString();
-    final maxHeartRate =
-        int.tryParse(maxHeartRateController.text.trim())?.clamp(80, 240);
+    final maxHeartRate = allowHealth && TrainingPrivacyService.allowed
+        ? int.tryParse(maxHeartRateController.text.trim())?.clamp(80, 240)
+        : existing?.maxHeartRate; // Preserve old protected values when editing only BPM.
     final profile = CustomBpmProfile(
       id: id,
       name: nameController.text.trim().isEmpty
