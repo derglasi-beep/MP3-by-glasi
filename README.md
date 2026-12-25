@@ -136,3 +136,8 @@ keyPassword=DEIN_PASSWORT
 ```
 
 Alternativ ist der Keystore-Pfad relativ zum Android-Verzeichnis möglich. Keystore und Passwörter niemals ins Repository einchecken. Mit vollständiger Konfiguration kann `flutter build apk --release` oder `flutter build appbundle --release` gestartet werden. Ein Release benötigt den passenden Signaturschlüssel, um eine bereits mit diesem Schlüssel installierte Version zu aktualisieren. Eine vorhandene Debug-Installation ist nicht direkt mit einer anders signierten Release-Version aktualisierbar.
+
+
+## Microsoft Store – MSIX (Vorbereitung)
+
+Ein separater Windows-Workflow erzeugt ein unsigniertes MSIX-Prüfpaket mit Integritäts- und Signaturbericht. Der vorhandene EXE-Installer bleibt unverändert. Das Prüf-MSIX ist kein Endanwender-Installer und löst die Smart-App-Control-Blockierung noch nicht. Für die Store-Signierung sind eine registrierte Produktidentität, Zertifizierung und Freigabe erforderlich. Siehe [Store-Vorbereitung](docs/windows-store-preparation.md).
