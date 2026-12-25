@@ -1,6 +1,7 @@
 import 'dart:convert';
 
-import 'package:shared_preferences/shared_preferences.dart';
+import 'training_secure_storage.dart';
+import 'training_privacy_service.dart';
 
 class SpinningSessionHistoryEntry {
   final String id;
@@ -44,6 +45,14 @@ class SpinningSessionHistoryEntry {
     this.name = '',
     this.note = '',
   });
+
+  SpinningSessionHistoryEntry withoutHeartRate() => SpinningSessionHistoryEntry(
+    id: id, startedAt: startedAt, durationSeconds: durationSeconds,
+    elapsedSeconds: elapsedSeconds, timerTransitions: timerTransitions,
+    averageHeartRate: null, maxHeartRate: null, configuredMaxHeartRate: null,
+    zoneSeconds: const {}, tracks: tracks, completed: completed,
+    name: name, note: note,
+  );
 
   factory SpinningSessionHistoryEntry.fromJson(Map<String, dynamic> json) {
     final rawZones = json['zoneSeconds'];
@@ -233,8 +242,7 @@ class SpinningSessionHistoryService {
   Future<List<SpinningSessionHistoryEntry>> _readEntries({
     required bool strict,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_key);
+    final raw = await TrainingSecureStorage.readString(_key);
     if (raw == null || raw.isEmpty) {
       return const <SpinningSessionHistoryEntry>[];
     }
@@ -266,7 +274,7 @@ class SpinningSessionHistoryService {
       // Preserve the original snapshot before any write can discard a
       // malformed entry. If the backup fails, refuse to overwrite it.
       if (damaged && strict) {
-        await _preserveRecoverySnapshot(prefs, raw);
+        await _preserveRecoverySnapshot(raw);
       }
       result.sort((a, b) => b.startedAt.compareTo(a.startedAt));
       return result;
@@ -278,38 +286,29 @@ class SpinningSessionHistoryService {
     }
   }
 
-  Future<void> _preserveRecoverySnapshot(
-    SharedPreferences prefs, String raw,
-  ) async {
-    final previous = prefs.getStringList(_recoveryKey) ?? <String>[];
+  Future<void> _preserveRecoverySnapshot(String raw) async {
+    final previous = await TrainingSecureStorage.readList(_recoveryKey);
     if (previous.contains(raw)) return;
-    if (!await prefs.setStringList(_recoveryKey, [...previous, raw])) {
-      throw StateError('Sicherung der Trainingshistorie fehlgeschlagen.');
-    }
+    await TrainingSecureStorage.writeList(_recoveryKey, [...previous, raw]);
   }
 
   /// Original damaged snapshots, retained separately for manual recovery.
   Future<List<String>> recoverySnapshots() async {
     await _writeTail;
-    final prefs = await SharedPreferences.getInstance();
-    return List.unmodifiable(prefs.getStringList(_recoveryKey) ?? <String>[]);
+    return List.unmodifiable(await TrainingSecureStorage.readList(_recoveryKey));
   }
 
   Future<void> _persist(List<SpinningSessionHistoryEntry> entries) async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = await prefs.setString(
+    await TrainingSecureStorage.writeString(
       _key,
       jsonEncode(entries.map((item) => item.toJson()).toList(growable: false)),
     );
-    if (!saved) {
-      throw StateError('Trainingshistorie konnte nicht gespeichert werden.');
-    }
   }
 
   Future<void> add(SpinningSessionHistoryEntry entry) => _enqueueWrite(() async {
         final entries = await _readEntries(strict: true);
         final next = <SpinningSessionHistoryEntry>[
-          entry,
+          TrainingPrivacyService.allowed ? entry : entry.withoutHeartRate(),
           ...entries.where((item) => item.id != entry.id),
         ];
         if (next.length > _maxEntries) {
@@ -353,13 +352,7 @@ class SpinningSessionHistoryService {
       });
 
   Future<void> clear() => _enqueueWrite(() async {
-        final prefs = await SharedPreferences.getInstance();
-        final removed = await prefs.remove(_key);
-        if (!removed) {
-          throw StateError('Trainingshistorie konnte nicht gelöscht werden.');
-        }
-        if (!await prefs.remove(_recoveryKey)) {
-          throw StateError('Historien-Sicherung konnte nicht gelöscht werden.');
-        }
+        await TrainingSecureStorage.delete(_key);
+        await TrainingSecureStorage.delete(_recoveryKey);
       });
 }
