@@ -9,6 +9,8 @@ import 'package:universal_ble/universal_ble.dart';
 import '../models/track.dart';
 import '../services/audio_player_service.dart';
 import '../services/custom_bpm_profile_service.dart';
+import '../services/training_privacy_service.dart';
+import '../widgets/training_privacy_notice.dart';
 import '../services/heart_rate_sensor_service.dart';
 import '../services/export_file_service.dart';
 import '../services/library_service.dart';
@@ -431,12 +433,31 @@ class _SpinningScreenState extends State<SpinningScreen> {
   @override
   void initState() {
     super.initState();
+    TrainingPrivacyService.consent.addListener(_onTrainingPrivacyChanged);
     plan = widget.initialPlan;
     _songHeartRateLimits = widget.planningHeartRateLimits ?? <String, int>{};
     _loadSpinningPhases();
     _loadTrainingProfile();
     _loadCustomBpmProfiles();
     _loadMaxHeartRate();
+  }
+
+  @override
+  void dispose() {
+    TrainingPrivacyService.consent.removeListener(_onTrainingPrivacyChanged);
+    super.dispose();
+  }
+
+  void _onTrainingPrivacyChanged() {
+    if (!mounted) return;
+    if (!TrainingPrivacyService.allowed) {
+      setState(() {
+        _maxHeartRate = null;
+        _songHeartRateLimits.clear();
+      });
+    } else {
+      unawaited(_loadMaxHeartRate());
+    }
   }
 
   Future<void> _loadSpinningPhases() async {
@@ -473,6 +494,9 @@ class _SpinningScreenState extends State<SpinningScreen> {
   }
 
   Future<void> _connectHeartRateSensor() async {
+    if (!await TrainingPrivacyNotice.requireConsent(context) || !mounted) return;
+    await _loadMaxHeartRate();
+    if (!mounted) return;
     final sensor = widget.heartRateSensor;
     await sensor.startScan();
     if (!mounted) return;
@@ -541,18 +565,23 @@ class _SpinningScreenState extends State<SpinningScreen> {
     );
 
     await sensor.stopScan();
-    if (selected == null) return;
+    if (selected == null || !TrainingPrivacyService.allowed) return;
     await sensor.connect(selected);
     if (mounted) setState(() {});
   }
 
   Future<void> _loadMaxHeartRate() async {
-    final value = await customBpmProfiles.loadMaxHeartRate();
-    if (!mounted) return;
+    int? value;
+    try { value = await customBpmProfiles.loadMaxHeartRate(); } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Geschützte HFmax-Daten konnten nicht geladen werden.')));
+      return;
+    }
+    if (!mounted || !TrainingPrivacyService.allowed) return;
     setState(() => _maxHeartRate = value);
   }
 
   Future<void> _editMaxHeartRate() async {
+    if (!await TrainingPrivacyNotice.requireConsent(context) || !mounted) return;
     final controller = TextEditingController(
       text: _maxHeartRate?.toString() ?? '',
     );
@@ -703,8 +732,15 @@ class _SpinningScreenState extends State<SpinningScreen> {
   }
 
     Future<void> _loadCustomBpmProfiles() async {
-    final profiles = await customBpmProfiles.loadProfiles();
-    final activeId = await customBpmProfiles.loadActiveProfileId();
+    List<CustomBpmProfile> profiles;
+    String? activeId;
+    try {
+      profiles = await customBpmProfiles.loadProfiles();
+      activeId = await customBpmProfiles.loadActiveProfileId();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Geschützte Trainingsprofile konnten nicht geladen werden. Daten bleiben erhalten.')));
+      return;
+    }
     if (!mounted) return;
 
     final active = profiles.any((profile) => profile.id == activeId)
@@ -1043,6 +1079,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
   }
 
   Future<void> _editCustomBpmProfile([CustomBpmProfile? existing]) async {
+    if (!await TrainingPrivacyNotice.requireConsent(context) || !mounted) return;
     final nameController = TextEditingController(
       text: existing?.name ?? 'Intervalltraining',
     );
@@ -2259,6 +2296,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
   }
 
   Future<void> _editSongHeartRateLimit(Track track) async {
+    if (!await TrainingPrivacyNotice.requireConsent(context) || !mounted) return;
     final controller = TextEditingController(
       text: _songHeartRateLimits[track.id]?.toString() ?? '',
     );
@@ -2337,7 +2375,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
       intervalPreset: intervalPreset,
       intervalConfig: intervalPreset == TimedIntervalPreset.songs
           ? null : intervalConfig,
-      maxHeartRate: _activeCustomProfile?.maxHeartRate ?? _maxHeartRate,
+      maxHeartRate: TrainingPrivacyService.allowed
+          ? _activeCustomProfile?.maxHeartRate ?? _maxHeartRate : null,
       library: widget.tracks,
       heartRateSensor: widget.heartRateSensor,
       maxHeartRatePercentByTrackId: _songHeartRateLimits,
@@ -2832,7 +2871,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
                 plan: p,
                 profile: trainingProfile,
                 customProfile: _activeCustomProfile,
-                maxHeartRate: _activeCustomProfile?.maxHeartRate ?? _maxHeartRate,
+                maxHeartRate: TrainingPrivacyService.allowed
+                    ? _activeCustomProfile?.maxHeartRate ?? _maxHeartRate : null,
               ),
             ],
           ),
