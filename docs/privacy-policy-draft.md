@@ -6,9 +6,9 @@
 
 MP3 by Glasi wird unter dem Herausgebernamen Glasi Software angeboten.
 
-Verantwortlich im Sinne der Datenschutz-Grundverordnung (DSGVO): [vollständiger Name oder rechtsgültige Unternehmensbezeichnung]  
-Anschrift: [zustellfähige Kontaktanschrift]  
-Datenschutzkontakt: [öffentliche E-Mail-Adresse]  
+Verantwortlich im Sinne der Datenschutz-Grundverordnung (DSGVO): Andreas Glasmacher  
+Anschrift: Stralsunder Str. 8, 47877 Willich, Deutschland  
+Datenschutzkontakt: der.glasi@outlook.com  
 [Datenschutzbeauftragte Person, falls erforderlich]
 
 ## 2. Musikplayer und lokale Verarbeitung
@@ -59,8 +59,8 @@ Die spätere öffentliche Seite mit dieser Erklärung sowie der Microsoft Store 
 
 ## Interne Freigabe-Checkliste (vor Veröffentlichung entfernen)
 
-- [ ] Verantwortliche Stelle, öffentliche Kontaktanschrift und Datenschutz-E-Mail bestätigen.
-- [ ] Datenschutzgrundlagen insbesondere für Herzfrequenzdaten und ausdrückliche Einwilligung prüfen; falls nötig in der App implementieren.
+- [x] Verantwortliche Stelle, öffentliche Kontaktanschrift und Datenschutz-E-Mail durch Herausgeber bestätigt und zur Veröffentlichung freigegeben.
+- [ ] **Store-Blocker (Richtlinien 10.5.4 und 10.5.5):** Ausdrückliche Einwilligung vor Erhebung/Speicherung/Übertragung von Gesundheitsdaten implementieren und prüfen; sichere Speicherung mit moderner Kryptografie prüfen. In den geprüften Sensor- und HFmax-Dialogen ist keine ausdrückliche Einwilligung ersichtlich; die Trainingshistorie verwendet SharedPreferences. Vor Freigabe müssen Einwilligung, Widerruf, vorhandene Alt-Daten, Speicherung, Löschung und Export getestet werden.
 - [ ] Tatsächliche Windows-Build-Konfiguration, Streaming-Funktionen, Netzwerkziele, Telemetrie, Datenlöschung, Aufbewahrung, Backups und Export prüfen.
 - [ ] Drittanbieterrollen, Datenschutzhinweise und Drittlandübermittlungen prüfen.
 - [ ] Öffentlichen Hosting-Ort und Website-Datenschutz prüfen; alle Platzhalter und internen Hinweise entfernen.
