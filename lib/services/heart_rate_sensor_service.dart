@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:universal_ble/universal_ble.dart';
+import 'training_privacy_service.dart';
 
 enum HeartRateSensorStatus {
   disconnected,
@@ -73,12 +74,33 @@ class HeartRateSensorService {
 
   HeartRateSensorState _state = const HeartRateSensorState.disconnected();
 
-  HeartRateSensorState get state => _state;
+  HeartRateSensorService() {
+    TrainingPrivacyService.consent.addListener(_privacyChanged);
+  }
+
+  void _privacyChanged() {
+    if (TrainingPrivacyService.allowed || _disposed) return;
+    _manualDisconnect = true;
+    _devices.clear();
+    _devicesController.add(const <BleDevice>[]);
+    _emit(const HeartRateSensorState.disconnected());
+    unawaited(_stopForPrivacy());
+  }
+
+  Future<void> _stopForPrivacy() async {
+    await stopScan();
+    await disconnect();
+  }
+
+  HeartRateSensorState get state => TrainingPrivacyService.allowed
+      ? _state : const HeartRateSensorState.disconnected();
   Stream<HeartRateSensorState> get stateStream => _stateController.stream;
   Stream<List<BleDevice>> get devicesStream => _devicesController.stream;
   List<BleDevice> get devices => _devices.values.toList(growable: false);
 
   void _emit(HeartRateSensorState next) {
+    if (_disposed) return;
+    if (!TrainingPrivacyService.allowed) next = const HeartRateSensorState.disconnected();
     _state = next;
     _stateController.add(next);
   }
@@ -86,7 +108,9 @@ class HeartRateSensorService {
   Future<void> startScan({
     Duration duration = const Duration(seconds: 8),
   }) async {
+    if (!TrainingPrivacyService.allowed || _disposed) return;
     await stopScan();
+    if (!TrainingPrivacyService.allowed || _disposed) return;
     _devices.clear();
     _devicesController.add(const <BleDevice>[]);
     _emit(
@@ -98,8 +122,10 @@ class HeartRateSensorService {
 
     try {
       await UniversalBle.requestPermissions();
+      if (!TrainingPrivacyService.allowed || _disposed) return;
 
       _scanSub = UniversalBle.scanStream.listen((device) {
+        if (!TrainingPrivacyService.allowed || _disposed) return;
         _devices[device.deviceId] = device;
         _devicesController.add(devices);
       });
@@ -107,6 +133,7 @@ class HeartRateSensorService {
       final systemDevices = await UniversalBle.getSystemDevices(
         withServices: const [heartRateServiceUuid],
       );
+      if (!TrainingPrivacyService.allowed || _disposed) { await stopScan(); return; }
       for (final device in systemDevices) {
         _devices[device.deviceId] = device;
       }
@@ -121,6 +148,7 @@ class HeartRateSensorService {
         skipDuplicates: true,
       );
 
+      if (!TrainingPrivacyService.allowed || _disposed) { await stopScan(); return; }
       _scanTimer = Timer(duration, () {
         unawaited(stopScan());
       });
@@ -154,6 +182,7 @@ class HeartRateSensorService {
   }
 
   Future<void> connect(BleDevice device) async {
+    if (!TrainingPrivacyService.allowed || _disposed) return;
     _manualDisconnect = false;
     _reconnectAttempt = 0;
     _reconnectTimer?.cancel();
@@ -167,7 +196,7 @@ class HeartRateSensorService {
     BleDevice device, {
     required bool isReconnect,
   }) async {
-    if (_disposed || _manualDisconnect) return;
+    if (_disposed || _manualDisconnect || !TrainingPrivacyService.allowed) return;
 
     _emit(
       HeartRateSensorState(
@@ -179,7 +208,7 @@ class HeartRateSensorService {
 
     try {
       await device.connect(timeout: const Duration(seconds: 15));
-      if (_disposed || _manualDisconnect) {
+      if (_disposed || _manualDisconnect || !TrainingPrivacyService.allowed) {
         try {
           await device.disconnect(timeout: const Duration(seconds: 5));
         } catch (_) {}
@@ -204,10 +233,15 @@ class HeartRateSensorService {
         service: heartRateServiceUuid,
         timeout: const Duration(seconds: 10),
       );
+      if (!TrainingPrivacyService.allowed || _disposed || _manualDisconnect) {
+        await _disconnectCurrent(emitState: true);
+        return;
+      }
       _heartRateCharacteristic = characteristic;
 
       await _valueSub?.cancel();
       _valueSub = characteristic.onValueReceived.listen((value) {
+        if (!TrainingPrivacyService.allowed || _disposed || _manualDisconnect) return;
         final bpm = decodeHeartRate(value);
         if (bpm == null) return;
         _emit(
@@ -225,6 +259,10 @@ class HeartRateSensorService {
         timeout: const Duration(seconds: 10),
       );
 
+      if (!TrainingPrivacyService.allowed || _disposed || _manualDisconnect) {
+        await _disconnectCurrent(emitState: true);
+        return;
+      }
       _reconnectAttempt = 0;
       _reconnectTimer?.cancel();
       _reconnectTimer = null;
@@ -255,12 +293,12 @@ class HeartRateSensorService {
 
   Future<void> _handleUnexpectedDisconnect(BleDevice device) async {
     await _disconnectCurrent(emitState: false);
-    if (_disposed || _manualDisconnect) return;
+    if (_disposed || _manualDisconnect || !TrainingPrivacyService.allowed) return;
     _scheduleReconnect(device);
   }
 
   void _scheduleReconnect(BleDevice device, {Object? error}) {
-    if (_disposed || _manualDisconnect || _reconnectTimer != null) return;
+    if (_disposed || _manualDisconnect || !TrainingPrivacyService.allowed || _reconnectTimer != null) return;
 
     const delays = <Duration>[
       Duration(seconds: 2),
@@ -294,7 +332,7 @@ class HeartRateSensorService {
 
     _reconnectTimer = Timer(delay, () {
       _reconnectTimer = null;
-      if (_disposed || _manualDisconnect) return;
+      if (_disposed || _manualDisconnect || !TrainingPrivacyService.allowed) return;
       unawaited(_connectDevice(device, isReconnect: true));
     });
   }
@@ -360,6 +398,7 @@ class HeartRateSensorService {
   }
 
   Future<void> dispose() async {
+    TrainingPrivacyService.consent.removeListener(_privacyChanged);
     _disposed = true;
     _manualDisconnect = true;
     _scanTimer?.cancel();
