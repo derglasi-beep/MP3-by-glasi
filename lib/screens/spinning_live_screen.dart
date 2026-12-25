@@ -7,6 +7,8 @@ import 'package:universal_ble/universal_ble.dart';
 import '../models/track.dart';
 import '../services/audio_player_service.dart';
 import '../services/heart_rate_sensor_service.dart';
+import '../services/training_privacy_service.dart';
+import '../widgets/training_privacy_notice.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
 import '../widgets/spinning_crossfade_control.dart';
@@ -267,6 +269,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
   }
 
   Future<void> _editTrackPulseLimit(Track track) async {
+    if (!await TrainingPrivacyNotice.requireConsent(context) || !mounted) return;
     final controller = TextEditingController(
       text: widget.session.maxPercentForTrack(track)?.toString() ?? '',
     );
@@ -348,6 +351,7 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
   }
 
   Future<void> _openHeartRateSensorDialog() async {
+    if (!await TrainingPrivacyNotice.requireConsent(context) || !mounted) return;
     final sensor = widget.session.heartRateSensor;
     await sensor.startScan();
     if (!mounted) return;
@@ -416,13 +420,14 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
     );
 
     await sensor.stopScan();
-    if (selected == null) return;
+    if (selected == null || !TrainingPrivacyService.allowed) return;
 
     await sensor.connect(selected);
     if (mounted) setState(() {});
   }
 
   Future<void> _editSessionHeartRateTarget() async {
+    if (!await TrainingPrivacyNotice.requireConsent(context) || !mounted) return;
     var selectedPercent =
         widget.session.manualHeartRateTargetPercent ?? 75;
     final newPercent = await showDialog<int>(
