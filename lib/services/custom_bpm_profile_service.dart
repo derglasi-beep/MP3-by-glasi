@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'spinning_playlist_service.dart';
+import 'training_secure_storage.dart';
+import 'training_privacy_service.dart';
 
 class CustomBpmProfileService {
   static const _profilesKey = 'custom_bpm_profiles_v1';
@@ -10,8 +12,7 @@ class CustomBpmProfileService {
   static const _maxHeartRateKey = 'spinning_max_heart_rate_v1';
 
   Future<List<CustomBpmProfile>> loadProfiles() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_profilesKey);
+    final raw = await TrainingSecureStorage.readString(_profilesKey);
     if (raw == null || raw.isEmpty) return const <CustomBpmProfile>[];
 
     try {
@@ -30,8 +31,7 @@ class CustomBpmProfileService {
   }
 
   Future<void> saveProfiles(List<CustomBpmProfile> profiles) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
+    await TrainingSecureStorage.writeString(
       _profilesKey,
       jsonEncode(
         profiles.map((profile) => profile.toJson()).toList(growable: false),
@@ -40,16 +40,16 @@ class CustomBpmProfileService {
   }
 
   Future<int?> loadMaxHeartRate() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_maxHeartRateKey);
+    if (!TrainingPrivacyService.allowed) return null;
+    return TrainingSecureStorage.readInt(_maxHeartRateKey);
   }
 
   Future<void> saveMaxHeartRate(int? value) async {
-    final prefs = await SharedPreferences.getInstance();
     if (value == null) {
-      await prefs.remove(_maxHeartRateKey);
+      await TrainingSecureStorage.delete(_maxHeartRateKey);
     } else {
-      await prefs.setInt(_maxHeartRateKey, value.clamp(80, 240).toInt());
+      if (!TrainingPrivacyService.allowed) throw StateError('Keine Einwilligung für HFmax.');
+      await TrainingSecureStorage.writeInt(_maxHeartRateKey, value.clamp(80, 240).toInt());
     }
   }
 
