@@ -9,10 +9,20 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'app.dart';
 import 'services/audio_handler.dart';
 import 'services/audio_player_service.dart';
+import 'services/training_privacy_service.dart';
+import 'services/training_secure_storage.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   JustAudioMediaKit.ensureInitialized();
+  await TrainingPrivacyService.initialize();
+  try {
+    await TrainingSecureStorage.migrateExisting();
+  } catch (_) {
+    // Do not block the music player or discard existing legacy data.
+    // A protected storage failure never enables new training collection.
+    try { await TrainingPrivacyService.setConsent(false); } catch (_) {}
+  }
 
   final player = AudioPlayerService();
 
