@@ -1,12 +1,19 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:mp3_by_glasi/services/training_secure_storage.dart';
+import 'package:mp3_by_glasi/services/training_privacy_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mp3_by_glasi/services/spinning_session_history_service.dart';
 
 void main() {
-  setUp(() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    await TrainingPrivacyService.initialize();
+    await TrainingPrivacyService.setConsent(true);
   });
 
   SpinningSessionHistoryEntry session(int id) => SpinningSessionHistoryEntry(
@@ -29,7 +36,8 @@ void main() {
     final service = SpinningSessionHistoryService();
     await service.add(session(9));
     final prefs = await SharedPreferences.getInstance();
-    final history = jsonDecode(prefs.getString('spinning_session_history_v1')!)
+    expect(prefs.containsKey('spinning_session_history_v1'), isFalse);
+    final history = jsonDecode((await TrainingSecureStorage.readString('spinning_session_history_v1'))!)
         as List<dynamic>;
     final stored = (history.single as Map<String, dynamic>)['heartRateSamples'];
     expect(stored, [[5, 115], [10, 120]]);
@@ -134,7 +142,8 @@ void main() {
     final service = SpinningSessionHistoryService();
     expect(await service.load(), isEmpty);
     await expectLater(service.add(session(1)), throwsFormatException);
-    expect(prefs.getString('spinning_session_history_v1'), '{invalid json');
+    expect(prefs.containsKey('spinning_session_history_v1'), isFalse);
+    expect(await TrainingSecureStorage.readString('spinning_session_history_v1'), '{invalid json');
   });
 
   test('damaged entry does not hide intact sessions and is backed up', () async {
@@ -167,6 +176,29 @@ void main() {
         session(1).startedAt);
   });
 
+  test('without opt-in a new session stores no health measurements', () async {
+    await TrainingPrivacyService.setConsent(false);
+    final service = SpinningSessionHistoryService();
+    await service.add(session(1));
+    final saved = (await service.load()).single;
+    expect(saved.averageHeartRate, isNull);
+    expect(saved.maxHeartRate, isNull);
+    expect(saved.configuredMaxHeartRate, isNull);
+    expect(saved.heartRateSamples, isEmpty);
+    expect(saved.zoneSeconds, isEmpty);
+    expect(saved.tracks, isNotEmpty);
+  });
+
+  test('withdrawal preserves previous encrypted history but blocks new health data', () async {
+    final service = SpinningSessionHistoryService();
+    await service.add(session(1));
+    await TrainingPrivacyService.setConsent(false);
+    await service.add(session(2));
+    final entries = await service.load();
+    expect(entries.first.heartRateSamples, isEmpty);
+    expect(entries.last.heartRateSamples, isNotEmpty);
+  });
+
   test('retains the newest one hundred sessions', () async {
     final service = SpinningSessionHistoryService();
     for (var i = 0; i < 105; i++) {
@@ -177,6 +209,7 @@ void main() {
     expect(entries.first.id, '104');
     expect(entries.last.id, '5');
     final prefs = await SharedPreferences.getInstance();
-    expect(jsonDecode(prefs.getString('spinning_session_history_v1')!), isList);
+    expect(prefs.containsKey('spinning_session_history_v1'), isFalse);
+    expect(jsonDecode((await TrainingSecureStorage.readString('spinning_session_history_v1'))!), isList);
   });
 }
