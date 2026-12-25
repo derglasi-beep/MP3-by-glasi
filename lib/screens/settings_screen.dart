@@ -4,6 +4,11 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../services/audio_player_service.dart';
 import '../services/settings_service.dart';
 import '../services/equalizer_service.dart';
+import '../services/training_privacy_service.dart';
+import '../services/training_secure_storage.dart';
+import '../services/spinning_session_history_service.dart';
+import '../services/custom_bpm_profile_service.dart';
+import '../widgets/training_privacy_notice.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AudioPlayerService player;
@@ -24,6 +29,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool eqAvailable = false;
   bool? _onlineMetadataEnabled;
   bool _savingOnlineMetadata = false;
+  bool _savingTrainingPrivacy = false;
   double bass=0, treble=0, preamp=0, crossfade=0, speed=1, volume=.8;
 
   @override
@@ -63,6 +69,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     } finally {
       if (mounted) setState(() => _savingOnlineMetadata = false);
+    }
+  }
+
+  Future<void> _setTrainingConsent(bool value) async {
+    if (_savingTrainingPrivacy) return;
+    setState(() => _savingTrainingPrivacy = true);
+    try {
+      if (value) {
+        await TrainingPrivacyNotice.requireConsent(context);
+      } else {
+        await TrainingPrivacyService.setConsent(false);
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Widerruf konnte nicht dauerhaft gespeichert werden. Bitte erneut versuchen.')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingTrainingPrivacy = false);
+    }
+  }
+
+  Future<void> _deleteTrainingData() async {
+    if (_savingTrainingPrivacy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Trainingsdaten endgültig löschen?'),
+        content: const Text('Beende zuerst eine laufende Session. Diese Aktion löscht die gesamte Session-Historie einschließlich Wiederherstellungskopien, eigene Trainingsprofile und HFmax. Musikbibliothek und exportierte Dateien bleiben erhalten.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Endgültig löschen')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _savingTrainingPrivacy = true);
+    try {
+      await TrainingPrivacyService.setConsent(false);
+      await SpinningSessionHistoryService().clear();
+      await TrainingSecureStorage.delete('custom_bpm_profiles_v1');
+      await TrainingSecureStorage.delete('spinning_max_heart_rate_v1');
+      await CustomBpmProfileService().saveActiveProfileId(null);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Gespeicherte Trainingsdaten gelöscht.')),
+      );
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Löschen nicht vollständig abgeschlossen. Bitte erneut versuchen.')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingTrainingPrivacy = false);
     }
   }
 
@@ -266,6 +323,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       const Divider(height: 32),
       Text('Datenschutz', style: Theme.of(context).textTheme.headlineSmall),
+      ValueListenableBuilder<bool>(
+        valueListenable: TrainingPrivacyService.consent,
+        builder: (context, allowed, _) => SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Herzfrequenzdaten erlauben'),
+          subtitle: Text(allowed
+              ? 'Aktiviert. Ausschalten beendet Pulserfassung; vorhandene Historie bleibt geschützt abrufbar.'
+              : 'Deaktiviert. Musik und Training ohne Puls bleiben verfügbar.'),
+          value: allowed,
+          onChanged: _savingTrainingPrivacy ? null : _setTrainingConsent,
+        ),
+      ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.delete_outline),
+        title: const Text('Gespeicherte Trainingsdaten löschen'),
+        onTap: _savingTrainingPrivacy ? null : _deleteTrainingData,
+      ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.privacy_tip_outlined),
+        title: const Text('Datenschutzerklärung (Entwurf)'),
+        trailing: const Icon(Icons.open_in_new),
+        onTap: () => TrainingPrivacyNotice.openPolicy(context),
+      ),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('Online-Abgleich für BPM und Cover'),
