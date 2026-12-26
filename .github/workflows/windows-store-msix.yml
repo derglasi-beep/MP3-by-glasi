@@ -68,7 +68,7 @@ jobs:
       - name: Resolve packages
         run: flutter pub get
       - name: Verify consent, protected migration and history
-        run: flutter test test/training_secure_storage_test.dart test/spinning_session_history_service_test.dart
+        run: flutter test test/training_secure_storage_test.dart test/spinning_session_history_service_test.dart test/live_heart_rate_readout_test.dart
       - name: Build Windows release
         run: flutter build windows --release
       - name: Create and verify unsigned MSIX
