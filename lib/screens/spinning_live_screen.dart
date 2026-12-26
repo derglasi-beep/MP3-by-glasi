@@ -12,6 +12,7 @@ import '../widgets/training_privacy_notice.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
 import '../widgets/spinning_crossfade_control.dart';
+import '../widgets/live_heart_rate_readout.dart';
 
 class SpinningLiveScreen extends StatefulWidget {
   final SpinningSessionController session;
@@ -849,13 +850,11 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                   builder: (context, sensorSnapshot) {
                     final sensorState = sensorSnapshot.data ??
                         const HeartRateSensorState.disconnected();
-                    final measuredAt = sensorState.measuredAt;
-                    final now = DateTime.now();
-                    final freshPulse = measuredAt != null &&
-                        !measuredAt.isAfter(now) &&
-                        now.difference(measuredAt) <=
-                            const Duration(seconds: 4);
-                    final liveBpm = freshPulse ? sensorState.bpm : null;
+                    final liveBpm = freshLiveHeartRate(
+                      sensorState,
+                      consent: TrainingPrivacyService.allowed,
+                      now: DateTime.now(),
+                    );
                     final targetPercent =
                         widget.session.currentEffectiveHeartRateRange;
                     final connected =
@@ -1048,7 +1047,9 @@ class _SpinningLiveScreenState extends State<SpinningLiveScreen> {
                                 subtitle: Text(
                                   sensorState.error ??
                                       sensorState.deviceName ??
-                                      'Bluetooth-LE Brustgurt oder HF-Sensor',
+                                      (connected
+                                          ? 'Warte auf einen aktuellen Pulsmesswert'
+                                          : 'Bluetooth-LE Brustgurt oder HF-Sensor'),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -1530,25 +1531,23 @@ class _SessionHeartRateMiniChart extends StatelessWidget {
       builder: (context, snapshot) {
         final state = snapshot.data ??
             const HeartRateSensorState.disconnected();
-        final measuredAt = state.measuredAt;
         final now = DateTime.now();
+        final consent = TrainingPrivacyService.allowed;
         final maxHeartRate = session.maxHeartRate;
-        final validPulse =
-            state.status == HeartRateSensorStatus.connected &&
-            measuredAt != null &&
-            !measuredAt.isAfter(now) &&
-            now.difference(measuredAt) <= const Duration(seconds: 4) &&
-            state.bpm != null &&
-            state.bpm! > 0 &&
-            maxHeartRate != null &&
-            maxHeartRate > 0;
-        final livePercent = validPulse
-            ? state.bpm! / maxHeartRate * 100
-            : null;
+        final bpm = freshLiveHeartRate(state, consent: consent, now: now);
+        final livePercent =
+            bpm != null && maxHeartRate != null && maxHeartRate > 0
+                ? bpm / maxHeartRate * 100
+                : null;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Text('Aktuelle Herzfrequenz', style: Theme.of(context).textTheme.labelMedium),
+            LiveHeartRateReadout(
+              state: state, consent: consent, now: now, maxHeartRate: maxHeartRate,
+            ),
+            const SizedBox(height: 4),
             SizedBox(
               height: 58,
               width: double.infinity,
@@ -1579,7 +1578,7 @@ class _SessionHeartRateMiniChart extends StatelessWidget {
                   const SizedBox(width: 4),
                   Flexible(
                     child: Text(
-                      '${livePercent.round()} % HFmax',
+                      'Ist-Puls',
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
