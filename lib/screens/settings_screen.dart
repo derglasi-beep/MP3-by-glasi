@@ -344,7 +344,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ListTile(
         contentPadding: EdgeInsets.zero,
         leading: const Icon(Icons.privacy_tip_outlined),
-        title: const Text('Datenschutzerklärung (Entwurf)'),
+        title: const Text('Datenschutzerklärung'),
         trailing: const Icon(Icons.open_in_new),
         onTap: () => TrainingPrivacyNotice.openPolicy(context),
       ),
