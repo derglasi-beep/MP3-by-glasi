@@ -4,9 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/training_privacy_service.dart';
 
 class TrainingPrivacyNotice {
-  // Review URL until the definitive, verified Store policy is published.
   static final policyUrl = Uri.parse(
-    'https://github.com/derglasi-beep/MP3-by-glasi/blob/feature/tablet-parity-integration-20261213/docs/privacy-policy-draft.md',
+    'https://derglasi-beep.github.io/MP3-by-glasi/',
   );
 
   static Future<void> openPolicy(BuildContext context) async {
@@ -19,7 +18,7 @@ class TrainingPrivacyNotice {
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Datenschutzerklärung (Entwurf)'),
+        title: const Text('Datenschutzerklärung'),
         content: SelectableText(policyUrl.toString()),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Schließen'))],
       ),
