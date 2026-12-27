@@ -4,6 +4,7 @@ import 'package:mp3_by_glasi/services/music_scanner.dart';
 import 'package:mp3_by_glasi/services/windows_audio_files.dart';
 import 'package:mp3_by_glasi/services/windows_network_audio_source.dart';
 import 'package:mp3_by_glasi/services/windows_single_instance.dart';
+import 'package:mp3_by_glasi/services/windows_native_inbox.dart';
 
 void main() {
   test('Windows associations offer supported audio formats, not video', () {
@@ -82,6 +83,24 @@ void main() {
       expect(await host!.files.take(2).toList(), [[first], [second]]);
     } finally {
       await host!.close();
+      await directory.delete(recursive: true);
+    }
+  });
+
+  test('Native inbox forwards completed requests in order, ignores partial writes', () async {
+    final directory = await Directory.systemTemp.createTemp('glasi-native-inbox-');
+    final inbox = WindowsNativeInbox(directory);
+    try {
+      const first = r'\\NAS\Music\ 01 - Über den Wolken.mp3';
+      const second = r'C:\Music\A song.mp3';
+      await File(directory.path + Platform.pathSeparator + '001.ready').writeAsString('$first\n');
+      await File(directory.path + Platform.pathSeparator + '002.tmp').writeAsString('$second\n');
+      await File(directory.path + Platform.pathSeparator + '003.ready').writeAsString('$second\n');
+      final requests = await inbox.files.take(2).toList().timeout(const Duration(seconds: 5));
+      expect(requests, [[first], [second]]);
+      expect(await File(directory.path + Platform.pathSeparator + '002.tmp').exists(), isTrue);
+    } finally {
+      inbox.close();
       await directory.delete(recursive: true);
     }
   });

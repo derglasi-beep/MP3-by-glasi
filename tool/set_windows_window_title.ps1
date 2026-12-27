@@ -17,6 +17,34 @@ if (-not [regex]::IsMatch($source, $pattern)) {
     throw "Could not find the Windows window.Create caption in main.cpp"
 }
 $updated = [regex]::Replace($source, $pattern, $replacement, 1)
+# Install the pre-window instance guard into the generated runner.
+$guardSource = Join-Path $projectRoot 'installer/windows/native/glasi_single_instance.h'
+$guardTarget = Join-Path $projectRoot 'windows/runner/glasi_single_instance.h'
+Copy-Item -LiteralPath $guardSource -Destination $guardTarget -Force
+if ($updated -notmatch 'glasi_single_instance\.h') {
+    $updated = '#include "glasi_single_instance.h"' + [Environment]::NewLine + $updated
+}
+if ($updated -notmatch 'glasi::AcquireOrForward') {
+    $entryPattern = '(?s)(int\s+APIENTRY\s+wWinMain\s*\([^{}]*?\)\s*\{)'
+    if (-not [regex]::IsMatch($updated, $entryPattern)) {
+        throw 'Could not find native Windows entry point for single instance guard'
+    }
+    $guard = @'
+
+  const auto glasi_launch = glasi::AcquireOrForward(GetCommandLineArguments());
+  if (glasi_launch == glasi::LaunchResult::forwarded) return EXIT_SUCCESS;
+  if (glasi_launch == glasi::LaunchResult::failed) {
+    MessageBoxW(nullptr, L"Datei konnte nicht an den laufenden Player uebergeben werden.",
+                L"MP3 by Glasi", MB_OK | MB_ICONERROR);
+    return EXIT_FAILURE;
+  }
+
+'@
+    $updated = [regex]::Replace($updated, $entryPattern, ('${1}' + $guard), 1)
+}
+if ($updated.IndexOf('glasi::AcquireOrForward') -gt $updated.IndexOf('FlutterWindow window')) {
+    throw 'Single instance guard must precede Flutter window construction.'
+}
 if ($updated -ne $source) {
     [System.IO.File]::WriteAllText($mainCpp, $updated, [System.Text.UTF8Encoding]::new($false))
 }

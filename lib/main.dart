@@ -15,25 +15,34 @@ import 'services/training_privacy_service.dart';
 import 'services/training_secure_storage.dart';
 import 'services/windows_audio_files.dart';
 import 'services/windows_single_instance.dart';
+import 'services/windows_native_inbox.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   final startupFiles = Platform.isWindows
       ? WindowsAudioFiles.startupArguments(arguments)
       : const <String>[];
-  WindowsSingleInstance? instance;
+  Stream<List<String>>? incomingFiles;
   if (Platform.isWindows) {
-    try {
-      final support = await getApplicationSupportDirectory();
-      instance = await WindowsSingleInstance.start(
-        Directory(support.path + Platform.pathSeparator + 'single-instance-v1'),
-        startupFiles,
-      );
-      // Returning from main alone would leave the native runner alive.
-      if (instance == null) exit(0);
-    } catch (error) {
-      // If the local handoff itself is unavailable, do not lose the file.
-      debugPrint('[Explorer] Single-instance handoff unavailable: $error');
+    final nativeInbox = Platform.environment['GLASI_NATIVE_HANDOFF_DIR'];
+    if (nativeInbox != null && nativeInbox.isNotEmpty) {
+      incomingFiles = WindowsNativeInbox(Directory(nativeInbox)).files;
+    } else {
+      WindowsSingleInstance? instance;
+      var forwarded = false;
+      try {
+        final support = await getApplicationSupportDirectory();
+        instance = await WindowsSingleInstance.start(
+          Directory(support.path + Platform.pathSeparator + 'single-instance-v1'),
+          startupFiles,
+        );
+        forwarded = instance == null;
+      } catch (error) {
+        debugPrint('[Explorer] Single-instance handoff unavailable: $error');
+      }
+      // Never catch an exit exception and then start a second player.
+      if (forwarded) exit(0);
+      incomingFiles = instance?.files;
     }
   }
   JustAudioMediaKit.ensureInitialized();
@@ -70,7 +79,7 @@ Future<void> main(List<String> arguments) async {
     try { await player.restoreAudioSettings(); } catch (_) {}
   }
   runApp(Mp3ByGlasiApp(
-    player: player, startupFiles: startupFiles, incomingFiles: instance?.files,
+    player: player, startupFiles: startupFiles, incomingFiles: incomingFiles,
   ));
   if (startupFiles.isEmpty) unawaited(player.restoreAudioSettings());
 }
