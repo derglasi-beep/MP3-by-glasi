@@ -35,8 +35,9 @@ void main() {
     const unc = r'\\MYNAS\Musik\Ein Album\ 01 - Über den Wolken.mp3';
     expect(WindowsAudioFiles.audioArguments([unc, '"$unc"', '--flag']),
         [unc, unc]);
+    // Dart URI canonicalization lowercases the server name; share and file stay intact.
     expect(WindowsAudioFiles.normalizeArgument('file://MYNAS/Musik/Ein%20Album/01.mp3'),
-        r'\\MYNAS\Musik\Ein Album\01.mp3');
+        r'\\mynas\Musik\Ein Album\01.mp3');
     final track = WindowsAudioFiles.provisionalTrack(File(unc));
     expect(track.path, unc);
     expect(track.title, ' 01 - Über den Wolken');
