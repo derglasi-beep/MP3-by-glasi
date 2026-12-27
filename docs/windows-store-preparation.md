@@ -1,12 +1,12 @@
 # MP3 by Glasi – Vorbereitung für den Microsoft Store
 
-**Status: interne Vorbereitung. Keine Store-Veröffentlichung, keine vertrauenswürdige Signatur und keine Änderung am bisherigen EXE-Installer.**
+**Status: Version 1.0.51.0 wurde für die private Testgruppe zertifiziert und laut Rückmeldung des Projektinhabers erfolgreich installiert und gestartet (27.12.2026). Neue Builds bleiben separate, unsignierte Einreichungskandidaten; sie werden nicht automatisch veröffentlicht.**
 
 ## Paketbau
 
 Der Workflow **Windows Store MSIX Preparation** baut die vorhandene x64-Windows-Release-Anwendung als MSIX. Bei Pushes mit relevanten Änderungen wird ein **unsigniertes Einreichungspaket** mit der registrierten Identität erstellt. Der manuelle Modus `validation` bleibt für technische Tests mit separater Identität verfügbar. Beide Pakete sind vor Store-Zertifizierung nicht zur Endanwender-Installation bestimmt.
 
-Das Paket enthält die vollständige Flutter-Release-Ausgabe (EXE, DLLs, Assets und Plugins), drei aus dem vorhandenen App-Icon abgeleitete Logos, ein Desktop-Manifest mit `runFullTrust` sowie eine Abhängigkeit vom Visual-C++-Desktop-Runtimepaket. MakeAppx prüft und entpackt das Paket; alle Nutzdateien werden anschließend per SHA-256 verglichen. Eine CSV listet die Signaturzustände der EXE- und DLL-Dateien. Die CSV ist eine Bestandsaufnahme, kein Sicherheits- oder Zertifizierungsnachweis.
+Das Paket enthält die vollständige Flutter-Release-Ausgabe (EXE, DLLs, Assets und Plugins), drei aus dem eigenen Glasi-Launcher-Icon abgeleitete Logos, ein Desktop-Manifest mit `runFullTrust` sowie eine Abhängigkeit vom Visual-C++-Desktop-Runtimepaket. MakeAppx prüft und entpackt das Paket; alle Nutzdateien werden anschließend per SHA-256 verglichen. Eine CSV listet die Signaturzustände der EXE- und DLL-Dateien. Die CSV ist eine Bestandsaufnahme, kein Sicherheits- oder Zertifizierungsnachweis.
 
 Die Store-Paketversion wird von der pubspec-Buildnummer abgeleitet: beispielsweise Flutter `0.5.44+49` → MSIX `1.0.49.0`. Die sichtbare Flutter-Version bleibt unverändert. Vor der nächsten Store-Einreichung muss die Paketversion höher sein als bei der letzten Einreichung. Die vierte Stelle bleibt 0.
 
@@ -24,6 +24,7 @@ Auf einem Windows-Rechner mit Flutter und Windows SDK im Projektordner:
 
 ```powershell
 flutter pub get
+powershell -NoProfile -File .\tool\set_windows_window_title.ps1
 flutter build windows --release
 powershell -NoProfile -File .\tool\build_windows_msix.ps1
 ```
@@ -40,8 +41,8 @@ Der Output steht in `dist/msix`. Keine Sicherheitsfunktionen des Rechners abscha
 - [ ] Vor Wechsel vom bisherigen EXE-Installer lokale Daten sichern und den separaten/virtualisierten MSIX-Datenpfad prüfen; automatische Migration ist noch nicht bestätigt.
 - [ ] Optionale Online-Metadaten, Lyrics-Abfrage und Streaming-Anmeldungen in der paketierten Umgebung.
 - [ ] Store-Datenschutz- und Lizenzprüfung (insbesondere eingebundene Medien- und FFmpeg-Bibliotheken sowie optionale Drittanbieter-Integrationen).
-- [ ] Prüfen, ob App-Icon und Store-Abbildungen final sind; derzeit wird das vorhandene Launcher-Icon wiederverwendet.
-- [ ] Zertifizierung, Testinstallation und ausdrückliche Freigabe vor Veröffentlichung.
+- [x] Eigene Store-Abbildungen und App-Logo erstellt; ab Build 52 sind die Launcher-Grafiken für Android und MSIX sowie das Windows-ICO im Repository. Sichtprüfung auf Geräten steht noch aus.
+- [x] Erste Zertifizierung und Testinstallation von 1.0.51.0 bestätigt; breitere Veröffentlichung bleibt offen.
 
 ## Offizielle Hinweise
 
@@ -50,3 +51,7 @@ Der Output steht in `dist/msix`. Keine Sicherheitsfunktionen des Rechners abscha
 - [Kostenlose Entwicklerregistrierung](https://learn.microsoft.com/en-us/windows/apps/publish/whats-new-individual-developer)
 - [Store-Sichtbarkeit und private Testgruppe](https://learn.microsoft.com/windows/apps/publish/publish-your-app/visibility-options?pivots=store-installer-msix)
 - [Smart App Control](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/smart-app-control)
+
+## Update-Test für die private Store-Gruppe
+
+Vor dem Einreichen eines neuen Pakets eine Testsession/Playlist und Einstellungen in der installierten 1.0.51.0 anlegen; Trainingsdaten bewusst exportieren und die Musikbibliothek dokumentieren. Nach Zertifizierung und manueller privater Freigabe die neue Version über den Microsoft Store **als Update** installieren, nicht deinstallieren. Anschließend Version, Programmstart, Musikbibliothek, Playlists, Datenschutzeinwilligung und Trainingshistorie vergleichen; optional einen Bluetooth-Sensor verbinden und Live-Herzfrequenz/Export testen. Smart App Control eingeschaltet lassen. Bereits vorhandene EXE-Installationen separat behandeln; automatische Migration aus anderen Datenpfaden ist nicht nachgewiesen. Keine Nutzerdaten automatisch verschieben oder löschen.

@@ -1,4 +1,4 @@
-# Set the native Windows title bar caption from pubspec.yaml.
+# Set the native Windows title bar caption and program icon from the repository.
 # Run after flutter create --platforms=windows . and before flutter build.
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -21,3 +21,22 @@ if ($updated -ne $source) {
     [System.IO.File]::WriteAllText($mainCpp, $updated, [System.Text.UTF8Encoding]::new($false))
 }
 Write-Host "Windows title bar: MP3 by Glasi v$version"
+
+# Keep the branding source outside the generated Windows runner tree.
+$iconSource = Join-Path $projectRoot 'installer/windows/branding/app_icon.ico'
+$iconTarget = Join-Path $projectRoot 'windows/runner/resources/app_icon.ico'
+if (-not (Test-Path -LiteralPath $iconSource -PathType Leaf)) {
+    throw "Branding icon is missing: $iconSource"
+}
+$iconFolder = Split-Path -Parent $iconTarget
+if (-not (Test-Path -LiteralPath $iconFolder -PathType Container)) {
+    throw "Windows runner resources are missing: $iconFolder"
+}
+if (-not (Test-Path -LiteralPath $iconTarget -PathType Leaf) -or
+    (Get-FileHash -LiteralPath $iconSource).Hash -ne (Get-FileHash -LiteralPath $iconTarget).Hash) {
+    Copy-Item -LiteralPath $iconSource -Destination $iconTarget -Force
+}
+if ((Get-FileHash -LiteralPath $iconSource).Hash -ne (Get-FileHash -LiteralPath $iconTarget).Hash) {
+    throw 'Windows program icon verification failed.'
+}
+Write-Host 'Windows program icon: Glasi branding verified.'
