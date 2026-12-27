@@ -16,6 +16,7 @@ import '../services/export_file_service.dart';
 import '../services/library_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_plan_review.dart';
+import '../services/spinning_plan_repair.dart';
 import '../services/spinning_session_controller.dart';
 import '../services/timed_interval_schedule.dart';
 import '../services/spinning_transfer_service.dart';
@@ -2385,6 +2386,66 @@ class _SpinningScreenState extends State<SpinningScreen> {
   String _reviewPhaseList(List<SpinningPhase> phases) =>
       phases.isEmpty ? '–' : phases.map(_phaseLabel).join(' → ');
 
+  Future<void> _repairPhaseOrder(SpinningPlan p) async {
+    if (_reviewPlan(p).timed) return;
+    final result = SpinningPlanRepair.propose(
+      p, _activeLibrary, isEligible: _isEligibleForPhase,
+    );
+    final proposed = _reviewPlan(result.plan);
+    final apply = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Phasenfolge korrigieren'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(result.canApply
+                  ? 'Alle bisherigen Titel bleiben erhalten.'
+                  : 'Eine vollständige Korrektur ist mit dieser Titelauswahl nicht möglich. Die Session bleibt unverändert.'),
+              const SizedBox(height: 8),
+              Text('Vorschlag: ${_reviewPhaseList(proposed.selectedBlocks)}'),
+              Text('Musikdauer: ${_reviewDuration(_reviewPlan(p).knownMusicDuration)} → ${_reviewDuration(proposed.knownMusicDuration)}'),
+              if (proposed.unknownDurationCount > 0)
+                Text('${proposed.unknownDurationCount} Titel ohne bekannte Dauer.'),
+              if (result.addedTracks.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                const Text('Zusätzliche Titel:'),
+                for (final track in result.addedTracks)
+                  Text('• ${track.title}'),
+              ],
+              if (result.missingBlocks.isNotEmpty)
+                Text('Nicht besetzt: ${_reviewPhaseList(result.missingBlocks)}'),
+              if (result.unplacedTracks.isNotEmpty)
+                Text('Nicht einordenbar: ${result.unplacedTracks.map((t) => t.title).join(', ')}'),
+              if (result.canApply) ...[
+                const SizedBox(height: 8),
+                const Text('Neue Titelfolge:'),
+                for (var i = 0; i < result.plan.selections.length; i++)
+                  Text('${i + 1}. ${result.plan.selections[i].track.title} · ${_phaseLabel(result.plan.selections[i].phase)}'),
+                if (_songHeartRateLimits.isNotEmpty)
+                  const Text('Manuelle HFmax-Titelgrenzen werden beim Übernehmen zurückgesetzt.'),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false),
+              child: Text(result.canApply ? 'Abbrechen' : 'Schließen')),
+          if (result.canApply)
+            FilledButton(onPressed: () => Navigator.pop(context, true),
+                child: const Text('Übernehmen')),
+        ],
+      ),
+    );
+    if (!mounted || apply != true || !identical(plan, p) || !result.canApply) return;
+    setState(() => _setPlan(result.plan));
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Phasenfolge korrigiert. Bitte Musikdauer prüfen.'),
+    ));
+  }
+
   Widget _planReviewCard(SpinningPlan p) {
     final review = _reviewPlan(p);
     final theme = Theme.of(context);
@@ -2426,6 +2487,14 @@ class _SpinningScreenState extends State<SpinningScreen> {
                     style: TextStyle(color: theme.colorScheme.error))
               else if (!warn)
                 const Text('Phasenfolge stimmt mit der Planung überein.'),
+              if (warn && review.plannedBlocks.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => _repairPhaseOrder(p),
+                  icon: const Icon(Icons.auto_fix_high),
+                  label: const Text('Phasenfolge korrigieren'),
+                ),
+              ],
             ],
           ],
         ),
@@ -2502,6 +2571,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
   }
   @override Widget build(BuildContext context) {
     final p = plan;
+    final problemTracks = p == null ? <int>{} : _reviewPlan(p).problemTrackIndexes;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Spinning DJ'),
@@ -3113,7 +3183,13 @@ class _SpinningScreenState extends State<SpinningScreen> {
                         : null;
                     return ListTile(
                       key: ValueKey('session-${track.id}-$i'),
-                      leading: CircleAvatar(child: Text('${i + 1}')),
+                      leading: CircleAvatar(
+                        child: problemTracks.contains(i)
+                            ? Icon(Icons.warning_amber_rounded,
+                                color: Theme.of(context).colorScheme.error,
+                                semanticLabel: 'Phasenabweichung')
+                            : Text('${i + 1}'),
+                      ),
                       title: Text(
                         track.title,
                         maxLines: MediaQuery.orientationOf(context) ==
@@ -3134,14 +3210,16 @@ class _SpinningScreenState extends State<SpinningScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: Theme.of(context).colorScheme.primary,
+                              color: problemTracks.contains(i)
+                                  ? Theme.of(context).colorScheme.error
+                                  : Theme.of(context).colorScheme.primary,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           Text(
                             selection == null
                                 ? track.artist
-                                : '${track.artist} · ${_bpmText(track.bpm!)} · '
+                                : '${track.artist} · ${track.bpm == null ? 'BPM unbekannt' : _bpmText(track.bpm!)} · '
                                     'Ziel ${_displayBpm(selection.targetBpm).round()} BPM'
                                     '${_isEligibleForPhase(track, selection.phase) ? '' : ' · ⚠ nicht für diese Phase markiert'}',
                             maxLines: 1,

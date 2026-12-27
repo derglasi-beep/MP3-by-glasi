@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mp3_by_glasi/models/track.dart';
 import 'package:mp3_by_glasi/services/spinning_playlist_service.dart';
 import 'package:mp3_by_glasi/services/spinning_plan_review.dart';
+import 'package:mp3_by_glasi/services/spinning_plan_repair.dart';
 
 const warm = SpinningPhase.warmup;
 const build = SpinningPhase.build;
@@ -30,6 +31,79 @@ SpinningPlan plan(List<SpinningPhase> intended,
 );
 
 void main() {
+  test('repair reorders originals without adding new songs', () {
+    final p = plan([warm, build, peak, cool], [
+      (track: song('a'), phase: warm), (track: song('c'), phase: peak),
+      (track: song('b'), phase: build), (track: song('d'), phase: cool),
+    ]);
+    expect(SpinningPlanReview.inspect(p).problemTrackIndexes, isNotEmpty);
+    final result = SpinningPlanRepair.propose(p, [song('extra')]);
+    expect(result.canApply, isTrue);
+    expect(result.addedTracks, isEmpty);
+    expect(result.plan.tracks.map((t) => t.id), ['a', 'b', 'c', 'd']);
+    expect(p.tracks.map((t) => t.id), ['a', 'c', 'b', 'd']);
+  });
+
+  test('repair uses a spare original for a missing block first', () {
+    final p = plan([warm, build, peak], [
+      (track: song('a'), phase: warm), (track: song('b'), phase: peak),
+      (track: song('c'), phase: peak),
+    ]);
+    final result = SpinningPlanRepair.propose(p, [song('extra')]);
+    expect(result.canApply, isTrue);
+    expect(result.addedTracks, isEmpty);
+    expect(result.plan.tracks.length, 3);
+    expect(SpinningPlanReview.inspect(result.plan).selectedBlocks,
+        [warm, build, peak]);
+  });
+
+  test('repair inserts an eligible new song only for a missing block', () {
+    final p = plan([warm, build, peak], [
+      (track: song('a'), phase: warm), (track: song('b'), phase: peak),
+    ]);
+    final result = SpinningPlanRepair.propose(p, [song('blocked'), song('new')],
+        isEligible: (track, phase) => track.id != 'blocked');
+    expect(result.canApply, isTrue);
+    expect(result.addedTracks.map((t) => t.id), ['new']);
+    expect(result.plan.tracks.map((t) => t.id), ['a', 'new', 'b']);
+  });
+
+  test('repair cannot be applied if no compatible song is available', () {
+    final p = plan([warm, build, peak], [
+      (track: song('a'), phase: warm), (track: song('b'), phase: peak),
+    ]);
+    final result = SpinningPlanRepair.propose(p, [song('blocked')],
+        isEligible: (track, phase) => phase != build);
+    expect(result.canApply, isFalse);
+    expect(result.missingBlocks, [build]);
+    expect(p.tracks.length, 2);
+  });
+
+  test('repair keeps repeated recovery blocks and same-phase duplicates', () {
+    final s = song('repeat');
+    final p = plan([warm, recovery, peak, recovery, cool], [
+      (track: song('a'), phase: warm), (track: s, phase: recovery),
+      (track: s, phase: recovery), (track: song('c'), phase: peak),
+      (track: song('d'), phase: cool),
+    ]);
+    final result = SpinningPlanRepair.propose(p, []);
+    expect(result.canApply, isTrue);
+    expect(result.addedTracks, isEmpty);
+    expect(SpinningPlanReview.inspect(result.plan).selectedBlocks,
+        [warm, recovery, peak, recovery, cool]);
+  });
+
+  test('repair refuses to silently remove an ineligible original', () {
+    final p = plan([warm, build], [
+      (track: song('a'), phase: warm), (track: song('b'), phase: build),
+      (track: song('blocked'), phase: build),
+    ]);
+    final result = SpinningPlanRepair.propose(p, [],
+        isEligible: (track, phase) => track.id != 'blocked');
+    expect(result.canApply, isFalse);
+    expect(result.unplacedTracks.map((t) => t.id), ['blocked']);
+  });
+
   test('complete session reports exact music duration and ordered blocks', () {
     final r = SpinningPlanReview.inspect(plan([warm, build, peak, cool], [
       (track: song('a'), phase: warm), (track: song('b'), phase: build),

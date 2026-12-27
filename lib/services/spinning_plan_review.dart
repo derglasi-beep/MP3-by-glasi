@@ -11,6 +11,7 @@ class SpinningPlanReview {
   final List<String> conflictingTrackTitles;
   final int unassignedTracks;
   final bool timed;
+  final Set<int> problemTrackIndexes;
   const SpinningPlanReview._({
     required this.knownMusicDuration,
     required this.unknownDurationCount,
@@ -20,6 +21,7 @@ class SpinningPlanReview {
     required this.conflictingTrackTitles,
     required this.unassignedTracks,
     required this.timed,
+    required this.problemTrackIndexes,
   });
 
   bool get phaseOrderDiffers {
@@ -61,7 +63,9 @@ class SpinningPlanReview {
         : plan.phases
             .where((p) => (plan.phaseDurations[p.phase] ?? Duration.zero) > Duration.zero)
             .map((p) => p.phase));
-    final actual = <SpinningPhase>[];
+    final selected = <SpinningPhase>[];
+    final blockTracks = <List<int>>[];
+    final problemIndexes = <int>{};
     final seen = <String, SpinningPhase>{};
     final conflicts = <String, String>{};
     var unassigned = 0;
@@ -70,17 +74,22 @@ class SpinningPlanReview {
       if (i >= plan.selections.length ||
           plan.selections[i].track.id != track.id) {
         unassigned++;
+        problemIndexes.add(i);
         continue;
       }
       final phase = plan.selections[i].phase;
-      actual.add(phase);
+      if (selected.isEmpty || selected.last != phase) {
+        selected.add(phase);
+        blockTracks.add(<int>[]);
+      }
+      blockTracks.last.add(i);
       final previous = seen[track.id];
       if (previous != null && previous != phase) {
         conflicts[track.id] = track.title;
       }
       seen[track.id] = phase;
     }
-    final selected = _blocks(actual);
+
     // Longest ordered common subsequence keeps repeated blocks distinct.
     final dp = List.generate(planned.length + 1,
         (_) => List<int>.filled(selected.length + 1, 0));
@@ -94,10 +103,12 @@ class SpinningPlanReview {
       }
     }
     final missing = <SpinningPhase>[];
+    final matched = <int>{};
     var i = 0;
     var j = 0;
     while (i < planned.length) {
       if (j < selected.length && planned[i] == selected[j]) {
+        matched.add(j);
         i++;
         j++;
       } else if (j < selected.length && dp[i][j + 1] > dp[i + 1][j]) {
@@ -105,6 +116,14 @@ class SpinningPlanReview {
       } else {
         missing.add(planned[i++]);
       }
+    }
+    if (planned.isNotEmpty) {
+      for (var k = 0; k < blockTracks.length; k++) {
+        if (!matched.contains(k)) problemIndexes.addAll(blockTracks[k]);
+      }
+    }
+    for (var k = 0; k < plan.tracks.length; k++) {
+      if (conflicts.containsKey(plan.tracks[k].id)) problemIndexes.add(k);
     }
     return SpinningPlanReview._(
       knownMusicDuration: known,
@@ -115,6 +134,7 @@ class SpinningPlanReview {
       conflictingTrackTitles: List.unmodifiable(conflicts.values),
       unassignedTracks: unassigned,
       timed: timed,
+      problemTrackIndexes: Set.unmodifiable(timed ? <int>{} : problemIndexes),
     );
   }
 }
