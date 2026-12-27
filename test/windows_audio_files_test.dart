@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mp3_by_glasi/services/music_scanner.dart';
 import 'package:mp3_by_glasi/services/windows_audio_files.dart';
 import 'package:mp3_by_glasi/services/windows_network_audio_source.dart';
+import 'package:mp3_by_glasi/services/windows_single_instance.dart';
 
 void main() {
   test('Windows associations offer supported audio formats, not video', () {
@@ -65,6 +66,23 @@ void main() {
       expect(WindowsNetworkAudioSource.contentTypeFor('track.FLAC'), 'audio/flac');
     } finally {
       await dir.delete(recursive: true);
+    }
+  });
+
+  test('Single instance buffers and forwards Explorer requests exactly once', () async {
+    final directory = await Directory.systemTemp.createTemp('glasi-instance-');
+    final host = await WindowsSingleInstance.start(directory, []);
+    expect(host, isNotNull);
+    try {
+      const first = r'\\NAS\Musik\ 01 - Über den Wolken.mp3';
+      const second = r'C:\Music\A song.mp3';
+      expect(await WindowsSingleInstance.forward(directory, [first], requestId: 'first'), isTrue);
+      expect(await WindowsSingleInstance.forward(directory, [first], requestId: 'first'), isTrue);
+      expect(await WindowsSingleInstance.forward(directory, [second], requestId: 'second'), isTrue);
+      expect(await host!.files.take(2).toList(), [[first], [second]]);
+    } finally {
+      await host!.close();
+      await directory.delete(recursive: true);
     }
   });
 

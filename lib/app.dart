@@ -13,7 +13,8 @@ class Mp3ByGlasiApp extends StatefulWidget {
   final AudioPlayerService player;
 
   final List<String> startupFiles;
-  const Mp3ByGlasiApp({super.key, required this.player, this.startupFiles = const []});
+  final Stream<List<String>>? incomingFiles;
+  const Mp3ByGlasiApp({super.key, required this.player, this.startupFiles = const [], this.incomingFiles});
 
   @override
   State<Mp3ByGlasiApp> createState() => _AppState();
@@ -26,7 +27,7 @@ class _AppState extends State<Mp3ByGlasiApp> {
         title: 'MP3 by Glasi',
         debugShowCheckedModeBanner: false,
         theme: GlasiTheme.dark(),
-        home: _Shell(player: widget.player, startupFiles: widget.startupFiles),
+        home: _Shell(player: widget.player, startupFiles: widget.startupFiles, incomingFiles: widget.incomingFiles),
       );
 }
 
@@ -34,7 +35,8 @@ class _Shell extends StatefulWidget {
   final AudioPlayerService player;
 
   final List<String> startupFiles;
-  const _Shell({required this.player, required this.startupFiles});
+  final Stream<List<String>>? incomingFiles;
+  const _Shell({required this.player, required this.startupFiles, this.incomingFiles});
 
   @override
   State<_Shell> createState() => _ShellState();
@@ -53,6 +55,7 @@ class _ShellState extends State<_Shell> {
     _playerPage = PlayerScreen(
       player: widget.player,
       startupFiles: widget.startupFiles,
+      incomingFiles: widget.incomingFiles,
       onLibraryVisibilityChanged: (visible) {
         if (!mounted || _playerShowsLibrary == visible) return;
         setState(() => _playerShowsLibrary = visible);

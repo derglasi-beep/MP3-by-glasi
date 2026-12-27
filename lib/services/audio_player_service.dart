@@ -349,8 +349,11 @@ class AudioPlayerService {
     _publishQueue();
   }
 
-  Future<void> addTracksToQueue(List<Track> tracks) async {
+  Future<void> addTracksToQueue(List<Track> tracks, {bool fromExplorer = false}) async {
     if (tracks.isEmpty) return;
+    if (fromExplorer && Platform.isWindows) {
+      _explorerPaths.addAll(tracks.map((track) => track.path));
+    }
     final wasEmpty = queue.isEmpty;
     queue.addAll(tracks);
     if (wasEmpty) {

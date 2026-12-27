@@ -40,12 +40,14 @@ class PlayerScreen extends StatefulWidget {
   final AudioPlayerService player;
   final ValueChanged<bool>? onLibraryVisibilityChanged;
   final List<String> startupFiles;
+  final Stream<List<String>>? incomingFiles;
 
   const PlayerScreen({
     super.key,
     required this.player,
     this.onLibraryVisibilityChanged,
     this.startupFiles = const [],
+    this.incomingFiles,
   });
   @override State<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -95,6 +97,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Track? _pendingBpmAnalysis;
   Timer? _librarySaveTimer;
   late final Future<void> _libraryRestoreFuture;
+  StreamSubscription<List<String>>? _incomingFilesSub;
+  Future<void> _explorerAppendFuture = Future<void>.value();
   Timer? _backgroundUiRefreshTimer;
   Timer? _artworkMissSaveTimer;
   bool _backgroundUiDirty = false;
@@ -500,6 +504,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       }
     });
     _libraryRestoreFuture = _initializePlaybackAndLibrary();
+    _incomingFilesSub = widget.incomingFiles?.listen((files) {
+      // Serialize concurrent Explorer launches; preserve their order.
+      _explorerAppendFuture = _explorerAppendFuture.then((_) => _appendExplorerFiles(files));
+    });
   }
 
   @override
@@ -588,6 +596,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (_artworkMissSaveTimer != null) {
       unawaited(library.saveArtworkMisses(Set<String>.from(_artworkMisses)));
     }
+    _incomingFilesSub?.cancel();
     _playerErrorSub.cancel();
     _playerTrackSub.cancel();
     _playerStateSub.cancel();
@@ -1445,6 +1454,46 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       debugPrint('[Explorer] Open failed: $error');
       if (mounted) _showPlayerError('Audiodatei konnte nicht geöffnet werden: $error');
       return false;
+    }
+  }
+
+  Future<void> _appendExplorerFiles(List<String> arguments) async {
+    try {
+      // The first launch (or library restore) owns initial queue selection.
+      try { await _libraryRestoreFuture; } catch (_) {}
+      if (!mounted) return;
+      final files = await WindowsAudioFiles.existingFromArguments(arguments);
+      if (!mounted) return;
+      if (files.isEmpty) {
+        _showPlayerError('Die übergebene Audiodatei ist nicht erreichbar.');
+        return;
+      }
+      // Never change the planned Spinning queue during a running session.
+      if (widget.player.onTrackCompleted != null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Titel werden nach der Spinning-Session zur Queue hinzugefügt.'),
+        ));
+        while (mounted && widget.player.onTrackCompleted != null) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+        }
+      }
+      if (!mounted) return;
+      final selected = files.map(WindowsAudioFiles.provisionalTrack).toList();
+      final wasEmpty = widget.player.queue.isEmpty;
+      await widget.player.addTracksToQueue(selected, fromExplorer: true);
+      if (!mounted) return;
+      if (wasEmpty) unawaited(widget.player.play().catchError((Object error, StackTrace stack) {
+        if (mounted) _showPlayerError('Titel konnte nicht abgespielt werden: $error');
+      }));
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(selected.length == 1
+            ? 'Zur Queue hinzugefügt: ${selected.first.title}'
+            : '${selected.length} Titel zur Queue hinzugefügt'),
+      ));
+      unawaited(_hydrateStartupFiles(files));
+    } catch (error) {
+      if (mounted) _showPlayerError('Titel konnte nicht zur Queue hinzugefügt werden: $error');
     }
   }
 
