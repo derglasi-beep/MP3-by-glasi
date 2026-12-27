@@ -4,6 +4,7 @@ import 'package:mp3_by_glasi/services/spinning_playlist_service.dart';
 import 'package:mp3_by_glasi/services/spinning_plan_review.dart';
 import 'package:mp3_by_glasi/services/spinning_plan_repair.dart';
 import 'package:mp3_by_glasi/services/spinning_duration_adjustment.dart';
+import 'package:mp3_by_glasi/services/spinning_playback_timing.dart';
 
 const warm = SpinningPhase.warmup;
 const build = SpinningPhase.build;
@@ -32,6 +33,81 @@ SpinningPlan plan(List<SpinningPhase> intended,
 );
 
 void main() {
+  test('playback estimate counts transitions but never fades the final song', () {
+    final tracks = [song('a'), song('b'), song('c')];
+    const timing = SpinningPlaybackTiming(crossfadeSeconds: 10);
+    expect(timing.estimate(tracks), const Duration(seconds: 520));
+    expect(timing.crossfadeSavings(tracks), const Duration(seconds: 20));
+    expect(timing.estimate([tracks.first]), const Duration(seconds: 180));
+    expect(const SpinningPlaybackTiming().estimate(tracks), const Duration(seconds: 540));
+  });
+
+  test('estimate mirrors the short-track guard and source-position speed', () {
+    final tracks = [song('tiny', seconds: 12), song('long'), song('last')];
+    const timing = SpinningPlaybackTiming(crossfadeSeconds: 10, speed: 2);
+    expect(timing.estimate(tracks), const Duration(seconds: 181));
+    expect(timing.crossfadeSavings(tracks), const Duration(seconds: 5));
+  });
+
+  test('buffer uses estimated playback without changing raw music duration', () {
+    final p = plan([warm, build], [
+      (track: song('a'), phase: warm),
+      (track: song('b', seconds: 245), phase: build),
+    ]);
+    const timing = SpinningPlaybackTiming(crossfadeSeconds: 10);
+    final raw = SpinningPlanReview.inspect(p);
+    final adjusted = SpinningPlanReview.inspect(p, timing: timing);
+    expect(raw.durationWithinBuffer(p.duration), isFalse);
+    expect(adjusted.knownMusicDuration, const Duration(seconds: 425));
+    expect(adjusted.estimatedPlaybackDuration, const Duration(seconds: 415));
+    expect(adjusted.durationWithinBuffer(p.duration), isTrue);
+    expect(SpinningDurationAdjustment.propose(p, [song('new')], timing: timing), isNull);
+  });
+
+  test('constant-time edit calculation matches full estimate for every position', () {
+    final tracks = [song('a'), song('tiny', seconds: 12), song('c')];
+    final extra = song('new', seconds: 120);
+    const timing = SpinningPlaybackTiming(crossfadeSeconds: 10);
+    final total = timing.sourceTotalMs(tracks);
+    for (var i = 0; i < tracks.length; i++) {
+      final inserted = List<Track>.of(tracks)..insert(i + 1, extra);
+      final replaced = List<Track>.of(tracks)..[i] = extra;
+      final removed = List<Track>.of(tracks)..removeAt(i);
+      expect(timing.sourceTotalAfterEdit(tracks, total, i, add: extra),
+          timing.sourceTotalMs(inserted));
+      expect(timing.sourceTotalAfterEdit(tracks, total, i, add: extra, remove: true),
+          timing.sourceTotalMs(replaced));
+      expect(timing.sourceTotalAfterEdit(tracks, total, i, remove: true),
+          timing.sourceTotalMs(removed));
+    }
+  });
+
+  test('adjustment uses estimated duration and keeps its phases', () {
+    final p = plan([warm, build], [
+      (track: song('a'), phase: warm),
+      (track: song('b', seconds: 260), phase: build),
+    ]);
+    const timing = SpinningPlaybackTiming(crossfadeSeconds: 12);
+    final result = SpinningDurationAdjustment.propose(p, [song('replacement', seconds: 235)],
+        timing: timing, isEligible: (track, phase) => phase == build)!;
+    final review = SpinningPlanReview.inspect(result.plan, timing: timing);
+    expect(result.removed!.id, 'b');
+    expect(review.selectedBlocks, [warm, build]);
+    expect(review.durationWithinBuffer(p.duration), isTrue);
+  });
+
+  test('unknown source lengths never yield a complete timing verdict', () {
+    final p = plan([warm, build], [
+      (track: song('a'), phase: warm),
+      (track: song('b', seconds: null), phase: build),
+    ]);
+    const timing = SpinningPlaybackTiming(crossfadeSeconds: 10);
+    final review = SpinningPlanReview.inspect(p, timing: timing);
+    expect(review.unknownDurationCount, 1);
+    expect(review.durationWithinBuffer(p.duration), isFalse);
+    expect(SpinningDurationAdjustment.canAdjust(p, review), isFalse);
+  });
+
   test('45 minute buffer includes 43:00 and 46:00 exactly', () {
     const target = Duration(minutes: 45);
     for (final seconds in [2580, 2700, 2760]) {

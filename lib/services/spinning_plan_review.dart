@@ -1,9 +1,12 @@
 import 'spinning_playlist_service.dart';
+import 'spinning_playback_timing.dart';
 
-/// Review the actual playlist before playback; source durations exclude
-/// crossfade and playback-speed adjustments.
+/// Review the actual playlist before playback; retain source durations and
+/// estimate playback separately using the current player settings.
 class SpinningPlanReview {
   final Duration knownMusicDuration;
+  final Duration estimatedPlaybackDuration;
+  final Duration estimatedCrossfadeSavings;
   final int unknownDurationCount;
   final List<SpinningPhase> plannedBlocks;
   final List<SpinningPhase> selectedBlocks;
@@ -14,6 +17,8 @@ class SpinningPlanReview {
   final Set<int> problemTrackIndexes;
   const SpinningPlanReview._({
     required this.knownMusicDuration,
+    required this.estimatedPlaybackDuration,
+    required this.estimatedCrossfadeSavings,
     required this.unknownDurationCount,
     required this.plannedBlocks,
     required this.selectedBlocks,
@@ -24,7 +29,7 @@ class SpinningPlanReview {
     required this.problemTrackIndexes,
   });
 
-  // Inclusive source-duration tolerance for all training targets.
+  // Inclusive estimated-playback tolerance for all training targets.
   static const shortTolerance = Duration(minutes: 2);
   static const longTolerance = Duration(minutes: 1);
 
@@ -39,7 +44,7 @@ class SpinningPlanReview {
 
   bool durationWithinBuffer(Duration target) =>
       unknownDurationCount == 0 &&
-      durationOutsideBuffer(knownMusicDuration, target) == Duration.zero;
+      durationOutsideBuffer(estimatedPlaybackDuration, target) == Duration.zero;
 
   bool get phaseOrderDiffers {
     if (timed || plannedBlocks.isEmpty) return false;
@@ -64,7 +69,8 @@ class SpinningPlanReview {
     return result;
   }
 
-  factory SpinningPlanReview.inspect(SpinningPlan plan, {bool timed = false}) {
+  factory SpinningPlanReview.inspect(SpinningPlan plan, {bool timed = false,
+      SpinningPlaybackTiming timing = const SpinningPlaybackTiming()}) {
     var known = Duration.zero;
     var unknown = 0;
     for (final track in plan.tracks) {
@@ -144,6 +150,8 @@ class SpinningPlanReview {
     }
     return SpinningPlanReview._(
       knownMusicDuration: known,
+      estimatedPlaybackDuration: timing.estimate(plan.tracks),
+      estimatedCrossfadeSavings: timing.crossfadeSavings(plan.tracks),
       unknownDurationCount: unknown,
       plannedBlocks: List.unmodifiable(planned),
       selectedBlocks: List.unmodifiable(selected),

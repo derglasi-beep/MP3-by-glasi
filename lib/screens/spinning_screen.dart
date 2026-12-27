@@ -16,6 +16,7 @@ import '../services/export_file_service.dart';
 import '../services/library_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_plan_review.dart';
+import '../services/spinning_playback_timing.dart';
 import '../services/spinning_duration_adjustment.dart';
 import '../services/spinning_plan_repair.dart';
 import '../services/spinning_session_controller.dart';
@@ -2373,9 +2374,15 @@ class _SpinningScreenState extends State<SpinningScreen> {
     });
   }
 
+  SpinningPlaybackTiming get _playbackTiming => SpinningPlaybackTiming(
+        crossfadeSeconds: widget.player.crossfadeEnabled ? widget.player.crossfadeSeconds : 0,
+        speed: widget.player.audio.speed,
+      );
+
   SpinningPlanReview _reviewPlan(SpinningPlan p) =>
       SpinningPlanReview.inspect(
         p,
+        timing: _playbackTiming,
         timed: trainingProfile == SpinningTrainingProfile.interval &&
             _activeCustomProfile == null &&
             intervalPreset != TimedIntervalPreset.songs,
@@ -2407,7 +2414,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
                   : 'Eine vollständige Korrektur ist mit dieser Titelauswahl nicht möglich. Die Session bleibt unverändert.'),
               const SizedBox(height: 8),
               Text('Vorschlag: ${_reviewPhaseList(proposed.selectedBlocks)}'),
-              Text('Musikdauer: ${_reviewDuration(_reviewPlan(p).knownMusicDuration)} → ${_reviewDuration(proposed.knownMusicDuration)}'),
+              Text('Geschätzte Laufzeit: ${_reviewDuration(_reviewPlan(p).estimatedPlaybackDuration)} → ${_reviewDuration(proposed.estimatedPlaybackDuration)}'),
               if (proposed.unknownDurationCount > 0)
                 Text('${proposed.unknownDurationCount} Titel ohne bekannte Dauer.'),
               if (result.addedTracks.isNotEmpty) ...[
@@ -2448,13 +2455,13 @@ class _SpinningScreenState extends State<SpinningScreen> {
   }
 
   String _durationDeltaText(SpinningPlan p, SpinningPlanReview review) {
-    final delta = review.knownMusicDuration - p.duration;
+    final delta = review.estimatedPlaybackDuration - p.duration;
     if (review.unknownDurationCount > 0) {
       return 'Zeitabweichung nicht vollständig bestimmbar.';
     }
     if (review.durationWithinBuffer(p.duration)) {
-      if (delta.inSeconds.abs() == 0) return 'Musikdauer entspricht dem Trainingsziel.';
-      return 'Musikdauer im Zeitpuffer (${_reviewDuration(delta.abs())} ${delta.isNegative ? 'kürzer' : 'länger'}).';
+      if (delta.inSeconds.abs() == 0) return 'Laufzeit entspricht dem Trainingsziel.';
+      return 'Laufzeit im Zeitpuffer (${_reviewDuration(delta.abs())} ${delta.isNegative ? 'kürzer' : 'länger'}).';
     }
     return '${_reviewDuration(delta.abs())} ${delta.isNegative ? 'zu kurz' : 'zu lang'}';
   }
@@ -2464,6 +2471,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
     if (!SpinningDurationAdjustment.canAdjust(p, current)) return;
     final result = SpinningDurationAdjustment.propose(
       p, _activeLibrary, isEligible: _isEligibleForPhase,
+      timing: _playbackTiming,
     );
     if (result == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -2482,8 +2490,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Ziel: ${_reviewDuration(p.duration)} (−2 / +1 min)'),
-              Text('Bisher: ${_reviewDuration(current.knownMusicDuration)}'),
-              Text('Vorschlag: ${_reviewDuration(proposed.knownMusicDuration)}'),
+              Text('Bisher (geschätzt): ${_reviewDuration(current.estimatedPlaybackDuration)}'),
+              Text('Vorschlag (geschätzt): ${_reviewDuration(proposed.estimatedPlaybackDuration)}'),
               Text(_durationDeltaText(result.plan, proposed)),
               const SizedBox(height: 12),
               Text('Phase: ${_phaseLabel(result.phase)}'),
@@ -2492,7 +2500,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
               if (result.added != null)
                 Text('Hinzufügen: ${result.added!.title}'),
               const SizedBox(height: 8),
-              const Text('Alle anderen Titel und ihre Phasen bleiben unverändert. Crossfade und Tempoänderungen sind nicht eingerechnet.'),
+              const Text('Alle anderen Titel und ihre Phasen bleiben unverändert. Aktueller Crossfade und Abspieltempo sind eingerechnet; Ladezeiten und manuelle Wechsel nicht.'),
               if (_songHeartRateLimits.isNotEmpty)
                 const Text('Manuelle HFmax-Titelgrenzen werden beim Übernehmen zurückgesetzt.'),
             ],
@@ -2532,14 +2540,17 @@ class _SpinningScreenState extends State<SpinningScreen> {
             Text('Trainingsziel: ${_reviewDuration(p.duration)}'),
             Text('Musikdauer: ${unknown > 0 ? 'mindestens ' : ''}${_reviewDuration(review.knownMusicDuration)}'),
             if (unknown > 0) Text('$unknown Titel ohne bekannte Dauer'),
+            Text('Geschätzte Laufzeit: ${unknown > 0 ? 'bekannte Titel: ' : ''}${_reviewDuration(review.estimatedPlaybackDuration)}'),
+            Text('Crossfade-Ersparnis: ${_reviewDuration(review.estimatedCrossfadeSavings)} · Tempo: ${widget.player.audio.speed.toStringAsFixed(2)}×',
+                style: theme.textTheme.bodySmall),
             const Text('Zeitpuffer: −2 / +1 min'),
             Text(_durationDeltaText(p, review),
                 style: durationWarn ? TextStyle(color: theme.colorScheme.error) : null),
-            Text('Musikdauer vor Crossfade und Tempoänderungen.',
+            Text('Schätzung für einen Playlist-Durchlauf ohne Pausen, Ladezeiten oder manuelle Wechsel.',
                 style: theme.textTheme.bodySmall),
             if (review.timed) ...[
               const SizedBox(height: 8),
-              const Text('Zeitgesteuerte Intervalle: Phasen folgen dem Trainingszeitplan.'),
+              const Text('Zeitgesteuerte Intervalle: Phasen folgen dem Trainingszeitplan; der letzte Titel kann bei Bedarf wiederholt werden.'),
             ] else ...[
               const SizedBox(height: 8),
               Text('Geplant: ${_reviewPhaseList(review.plannedBlocks)}'),
@@ -2658,7 +2669,9 @@ class _SpinningScreenState extends State<SpinningScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
           children: [
-      SpinningCrossfadeControl(player: widget.player),
+      SpinningCrossfadeControl(player: widget.player, onChanged: () {
+        if (mounted) setState(() {});
+      }),
       Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(children: [
         const Icon(Icons.directions_bike, size: 54),
         const SizedBox(height: 8),

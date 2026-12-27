@@ -1,9 +1,10 @@
 import '../models/track.dart';
 import 'spinning_playlist_service.dart';
 import 'spinning_plan_review.dart';
+import 'spinning_playback_timing.dart';
 
 /// One explicit duration adjustment; all unaffected song occurrences keep
-/// their order, phase and target. Source durations only (not playback time).
+/// their order, phase and target. Uses the same playback estimate as review.
 class SpinningDurationAdjustment {
   final SpinningPlan plan;
   final Track? added;
@@ -25,10 +26,12 @@ class SpinningDurationAdjustment {
   static SpinningDurationAdjustment? propose(
     SpinningPlan plan, Iterable<Track> library, {
     bool Function(Track, SpinningPhase)? isEligible,
+    SpinningPlaybackTiming timing = const SpinningPlaybackTiming(),
   }) {
-    final review = SpinningPlanReview.inspect(plan);
+    final review = SpinningPlanReview.inspect(plan, timing: timing);
     if (!canAdjust(plan, review)) return null;
-    final total = review.knownMusicDuration.inMilliseconds;
+    final sourceTotal = timing.sourceTotalMs(plan.tracks);
+    final total = review.estimatedPlaybackDuration.inMilliseconds;
     final target = plan.duration.inMilliseconds;
     int outsideBuffer(int ms) => SpinningPlanReview.durationOutsideBuffer(
         Duration(milliseconds: ms), plan.duration).inMilliseconds;
@@ -69,9 +72,9 @@ class SpinningDurationAdjustment {
     }
 
     void consider(int index, {Track? add, bool remove = false, double tempo = 0}) {
-      final oldMs = remove ? plan.tracks[index].duration!.inMilliseconds : 0;
-      final newMs = add?.duration?.inMilliseconds ?? 0;
-      final candidateTotal = total - oldMs + newMs;
+      final candidateSource = timing.sourceTotalAfterEdit(plan.tracks, sourceTotal,
+          index, add: add, remove: remove);
+      final candidateTotal = timing.playbackFromSourceMs(candidateSource).inMilliseconds;
       final error = outsideBuffer(candidateTotal);
       final nominalError = (candidateTotal - target).abs();
       // Prefer keeping original songs on ties, then the better tempo match.
@@ -121,7 +124,7 @@ class SpinningDurationAdjustment {
         tracks: selections.map((s) => s.track).toList(), phases: plan.phases,
         curve: plan.curve, selections: selections,
         phaseDurations: plan.phaseDurations);
-    final nextReview = SpinningPlanReview.inspect(next);
+    final nextReview = SpinningPlanReview.inspect(next, timing: timing);
     if (nextReview.needsPhaseReview || nextReview.hasPhaseConflict) return null;
     return SpinningDurationAdjustment(plan: next, added: added,
         removed: removed, phase: old.phase);

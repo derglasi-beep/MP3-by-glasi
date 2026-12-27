@@ -8,8 +8,9 @@ import '../services/settings_service.dart';
 /// Displays the regular player's crossfade setting inside Spinning DJ.
 class SpinningCrossfadeControl extends StatefulWidget {
   final AudioPlayerService player;
+  final VoidCallback? onChanged;
 
-  const SpinningCrossfadeControl({super.key, required this.player});
+  const SpinningCrossfadeControl({super.key, required this.player, this.onChanged});
 
   @override
   State<SpinningCrossfadeControl> createState() =>
@@ -49,7 +50,10 @@ class _SpinningCrossfadeControlState extends State<SpinningCrossfadeControl> {
                   TextButton(
                     onPressed: () async {
                       await widget.player.toggleCrossfade();
-                      if (mounted) setState(() {});
+                      if (mounted) {
+                        setState(() {});
+                        widget.onChanged?.call();
+                      }
                     },
                     child: const Text('Aktivieren'),
                   ),
@@ -71,6 +75,7 @@ class _SpinningCrossfadeControlState extends State<SpinningCrossfadeControl> {
                     onChanged: (value) {
                       unawaited(widget.player.setFadeDuration(value));
                       setState(() {});
+                      widget.onChanged?.call();
                     },
                     onChangeEnd: (value) async {
                       await widget.player.setFadeDuration(value);
