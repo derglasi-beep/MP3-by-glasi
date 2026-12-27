@@ -1421,19 +1421,26 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         return false;
       }
       final selected = files.map(WindowsAudioFiles.provisionalTrack).toList();
-      // Publish the filename immediately. Metadata and folder artwork on a
-      // NAS can take seconds; neither is required for the native decoder.
-      await widget.player.setQueue(
-        selected, load: false, preserveCurrent: false,
-      );
-      if (!mounted) return false;
-      setState(() {});
-      unawaited(widget.player.play().catchError((Object error, StackTrace stack) {
+      // Explicitly load the native audio source before requesting play.
+      // Metadata and folder artwork remain independent of this operation.
+      try {
+        await widget.player.setQueue(
+          selected, load: true, preserveCurrent: false, fromExplorer: true,
+        );
+        if (!mounted) return false;
+        setState(() {});
+        unawaited(widget.player.play().catchError((Object error, StackTrace stack) {
+          debugPrint('[Explorer] Audio start failed: $error');
+          if (mounted) _showPlayerError('Übergebener Titel konnte nicht abgespielt werden: $error');
+        }));
+      } catch (error) {
         debugPrint('[Explorer] Audio load failed: $error');
-        if (mounted) _showPlayerError('Übergebener Titel konnte nicht abgespielt werden: $error');
-      }));
+        if (mounted) _showPlayerError('Übergebener Titel konnte nicht geladen werden: $error');
+      }
+      if (!mounted) return false;
       unawaited(_hydrateStartupFiles(files));
-      return true;
+      // Keep the Explorer selection even if opening the decoder failed.
+      return widget.player.currentTrack?.id == selected.first.id;
     } catch (error) {
       debugPrint('[Explorer] Open failed: $error');
       if (mounted) _showPlayerError('Audiodatei konnte nicht geöffnet werden: $error');

@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart';
 import '../models/track.dart';
 import 'equalizer_service.dart';
 import 'settings_service.dart';
+import 'windows_network_audio_source.dart';
 
 class AudioPlayerService {
   // Two persistent decks: crossfade swaps the active deck instead of
@@ -29,6 +30,7 @@ class AudioPlayerService {
   AudioPlayer get _inactiveDeck =>
       identical(audio, _deckA) ? _deckB : _deckA;
   final List<Track> queue = [];
+  final Set<String> _explorerPaths = <String>{};
   final List<int> _history = [];
   final StreamController<Track?> _trackController = StreamController.broadcast();
   final StreamController<List<Track>> _queueController = StreamController.broadcast();
@@ -255,6 +257,7 @@ class AudioPlayerService {
     int startIndex = 0,
     bool load = true,
     bool preserveCurrent = true,
+    bool fromExplorer = false,
   }) async {
     // Keep external library refreshes from replacing a running Spinning queue.
     if (onTrackCompleted != null) return;
@@ -264,6 +267,10 @@ class AudioPlayerService {
     final oldPosition = audio.position;
     final wasPlaying = audio.playing;
 
+    _explorerPaths.clear();
+    if (fromExplorer && Platform.isWindows) {
+      _explorerPaths.addAll(tracks.map((track) => track.path));
+    }
     queue
       ..clear()
       ..addAll(tracks);
@@ -283,6 +290,12 @@ class AudioPlayerService {
     currentIndex = preservedIndex >= 0
         ? preservedIndex
         : startIndex.clamp(0, queue.length - 1);
+
+    if (fromExplorer) {
+      // Show the selected file even while the native decoder is opening it.
+      _trackController.add(currentTrack);
+      _publishQueue();
+    }
 
     if (load) {
       await _load();
@@ -433,6 +446,17 @@ class AudioPlayerService {
     }
   }
 
+  Future<void> _setTrackSource(AudioPlayer deck, Track track) async {
+    if (Platform.isWindows && _explorerPaths.contains(track.path) &&
+        WindowsNetworkAudioSource.isUncPath(track.path)) {
+      // The decoder may misinterpret a UNC path after file-URI conversion.
+      // Let Dart read the share and feed its bytes via the local proxy.
+      await deck.setAudioSource(WindowsNetworkAudioSource(File(track.path)));
+    } else {
+      await deck.setFilePath(track.path);
+    }
+  }
+
   Future<void> _load() async {
     final t = currentTrack;
     if (t == null) return;
@@ -441,7 +465,7 @@ class AudioPlayerService {
       // Persist the selected track before touching the native audio source.
       // This survives fast app closes and source-load failures much better.
       await _settings.setLastTrackId(t.id);
-      await audio.setFilePath(t.path);
+      await _setTrackSource(audio, t);
       _automaticCrossfadeTriggeredIndex = null;
       // EQ settings belong to Android's audio session, not to each song.
       // Reapplying all bands on every track load adds unnecessary native
@@ -456,7 +480,7 @@ class AudioPlayerService {
       _trackController.add(t);
     } on PlayerException catch (e) {
       await audio.stop();
-      _trackController.add(null);
+      _trackController.add(_explorerPaths.contains(t.path) ? t : null);
       _publishError(e, fallback: 'Titel konnte nicht geladen werden.');
       rethrow;
     }
@@ -467,7 +491,8 @@ class AudioPlayerService {
 
     // A restored queue can have a valid currentIndex while the native
     // player is still idle. In that state play() alone cannot produce audio.
-    if (audio.processingState == ProcessingState.idle ||
+    if (audio.audioSource == null ||
+        audio.processingState == ProcessingState.idle ||
         audio.processingState == ProcessingState.completed) {
       await _load();
     }
@@ -624,7 +649,7 @@ class AudioPlayerService {
       await incoming.setSpeed(audio.speed);
       final incomingTrack = currentTrack;
       if (incomingTrack == null) return;
-      await incoming.setFilePath(incomingTrack.path);
+      await _setTrackSource(incoming, incomingTrack);
       if (revision != _fadeRevision) return;
       _incomingSourceReady = true;
 
@@ -899,7 +924,7 @@ class AudioPlayerService {
       if (audio.processingState == ProcessingState.idle ||
           audio.processingState == ProcessingState.completed) {
         debugPrint('[EQ] lade Quelle: ${track.path}');
-        await audio.setFilePath(track.path);
+        await _setTrackSource(audio, track);
         debugPrint(
           '[EQ] Quelle geladen: session=${audio.androidAudioSessionId} '
           'state=${audio.processingState.name}',

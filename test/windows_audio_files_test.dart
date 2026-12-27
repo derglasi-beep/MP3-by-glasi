@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mp3_by_glasi/services/music_scanner.dart';
 import 'package:mp3_by_glasi/services/windows_audio_files.dart';
+import 'package:mp3_by_glasi/services/windows_network_audio_source.dart';
 
 void main() {
   test('Windows associations offer supported audio formats, not video', () {
@@ -41,6 +42,30 @@ void main() {
     final track = WindowsAudioFiles.provisionalTrack(File(unc));
     expect(track.path, unc);
     expect(track.title, ' 01 - Über den Wolken');
+  });
+
+  test('Network stream detects UNC paths and preserves byte range seeking', () async {
+    expect(WindowsNetworkAudioSource.isUncPath(r'\\NAS\Music\ Track.mp3'), isTrue);
+    expect(WindowsNetworkAudioSource.isUncPath('//NAS/Music/Track.mp3'), isTrue);
+    expect(WindowsNetworkAudioSource.isUncPath(r'C:\Music\Track.mp3'), isFalse);
+    final dir = await Directory.systemTemp.createTemp('glasi-stream-');
+    try {
+      final file = File(dir.path + Platform.pathSeparator + 'test.MP3');
+      await file.writeAsBytes([0, 1, 2, 3, 4, 5]);
+      final source = WindowsNetworkAudioSource(file);
+      final full = await source.request();
+      expect(full.sourceLength, 6);
+      expect(full.contentLength, 6);
+      expect(full.contentType, 'audio/mpeg');
+      expect(await full.stream.expand((chunk) => chunk).toList(), [0, 1, 2, 3, 4, 5]);
+      final range = await source.request(2, 5);
+      expect(range.offset, 2);
+      expect(range.contentLength, 3);
+      expect(await range.stream.expand((chunk) => chunk).toList(), [2, 3, 4]);
+      expect(WindowsNetworkAudioSource.contentTypeFor('track.FLAC'), 'audio/flac');
+    } finally {
+      await dir.delete(recursive: true);
+    }
   });
 
   test('MSIX and EXE installer register the same supported audio types', () {
