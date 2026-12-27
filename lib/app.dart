@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'services/audio_player_service.dart';
@@ -6,11 +7,13 @@ import 'screens/settings_screen.dart';
 import 'screens/streaming_screen.dart';
 import 'theme/glasi_theme.dart';
 import 'widgets/mini_player.dart';
+import 'widgets/windows_default_app_notice.dart';
 
 class Mp3ByGlasiApp extends StatefulWidget {
   final AudioPlayerService player;
 
-  const Mp3ByGlasiApp({super.key, required this.player});
+  final List<String> startupFiles;
+  const Mp3ByGlasiApp({super.key, required this.player, this.startupFiles = const []});
 
   @override
   State<Mp3ByGlasiApp> createState() => _AppState();
@@ -23,14 +26,15 @@ class _AppState extends State<Mp3ByGlasiApp> {
         title: 'MP3 by Glasi',
         debugShowCheckedModeBanner: false,
         theme: GlasiTheme.dark(),
-        home: _Shell(player: widget.player),
+        home: _Shell(player: widget.player, startupFiles: widget.startupFiles),
       );
 }
 
 class _Shell extends StatefulWidget {
   final AudioPlayerService player;
 
-  const _Shell({required this.player});
+  final List<String> startupFiles;
+  const _Shell({required this.player, required this.startupFiles});
 
   @override
   State<_Shell> createState() => _ShellState();
@@ -48,12 +52,18 @@ class _ShellState extends State<_Shell> {
     super.initState();
     _playerPage = PlayerScreen(
       player: widget.player,
+      startupFiles: widget.startupFiles,
       onLibraryVisibilityChanged: (visible) {
         if (!mounted || _playerShowsLibrary == visible) return;
         setState(() => _playerShowsLibrary = visible);
       },
     );
     _streamingPage = const StreamingScreen();
+    if (Platform.isWindows && widget.startupFiles.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) WindowsDefaultAppNotice.offerOnce(context);
+      });
+    }
   }
 
   void _selectPage(int value) {

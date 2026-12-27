@@ -1,0 +1,46 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mp3_by_glasi/services/music_scanner.dart';
+import 'package:mp3_by_glasi/services/windows_audio_files.dart';
+
+void main() {
+  test('Windows associations offer supported audio formats, not video', () {
+    expect(WindowsAudioFiles.supports(r'C:\Music\A SONG.MP3'), isTrue);
+    expect(WindowsAudioFiles.supports(r'C:\Music\Track.FLAC'), isTrue);
+    expect(WindowsAudioFiles.supports('video.mp4'), isFalse);
+    expect(WindowsAudioFiles.supports('document.pdf'), isFalse);
+    expect(MusicScanner.extensions.containsAll(WindowsAudioFiles.extensions), isTrue);
+  });
+
+  test('Explorer arguments retain existing paths and order, ignoring duplicates', () async {
+    final dir = await Directory.systemTemp.createTemp('glasi-open-');
+    try {
+      final a = File('${dir.path}${Platform.pathSeparator}Z track.mp3');
+      final b = File('${dir.path}${Platform.pathSeparator}A track.FLAC');
+      final invalid = File('${dir.path}${Platform.pathSeparator}video.mp4');
+      await a.writeAsBytes([0]);
+      await b.writeAsBytes([0]);
+      await invalid.writeAsBytes([0]);
+      final files = await WindowsAudioFiles.existingFromArguments([
+        a.path, '--flag', b.path, a.path, invalid.path,
+        '${dir.path}${Platform.pathSeparator}missing.mp3',
+      ]);
+      expect(files.map((file) => file.path), [a.path, b.path]);
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('MSIX and EXE installer register the same supported audio types', () {
+    final manifest = File('installer/windows/msix/AppxManifest.xml').readAsStringSync();
+    final installer = File('installer/windows/mp3_by_glasi.iss').readAsStringSync();
+    final msixTypes = RegExp(r'<uap:FileType>(\.[a-z0-9]+)</uap:FileType>')
+        .allMatches(manifest).map((match) => match.group(1)!).toSet();
+    final installerTypes = RegExp(r'Capabilities\\FileAssociations"; ValueType: string; ValueName: "(\.[a-z0-9]+)"')
+        .allMatches(installer).map((match) => match.group(1)!).toSet();
+    expect(msixTypes, WindowsAudioFiles.extensions);
+    expect(installerTypes, WindowsAudioFiles.extensions);
+    expect(installer.contains('Software\\RegisteredApplications'), isTrue);
+    expect(manifest.contains('MultiSelectModel="Player"'), isTrue);
+  });
+}

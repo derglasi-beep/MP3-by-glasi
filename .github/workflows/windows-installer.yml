@@ -8,6 +8,7 @@ on:
       - feature/artist-album-song-hierarchy-20261111
       - feature/dual-deck-crossfade-20261128
       - feature/tablet-parity-integration-20261213
+      - feature/privacy-health-store-20261226
     paths:
       - "lib/**"
       - "test/**"

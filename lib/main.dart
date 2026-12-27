@@ -12,7 +12,7 @@ import 'services/audio_player_service.dart';
 import 'services/training_privacy_service.dart';
 import 'services/training_secure_storage.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   JustAudioMediaKit.ensureInitialized();
   await TrainingPrivacyService.initialize();
@@ -43,6 +43,11 @@ Future<void> main() async {
   final session = await AudioSession.instance;
   await session.configure(AudioSessionConfiguration.music());
 
-  runApp(Mp3ByGlasiApp(player: player));
-  unawaited(player.restoreAudioSettings());
+  final startupFiles = Platform.isWindows ? arguments : const <String>[];
+  if (startupFiles.isNotEmpty) {
+    // When launched from Explorer, apply audio settings before autoplay.
+    try { await player.restoreAudioSettings(); } catch (_) {}
+  }
+  runApp(Mp3ByGlasiApp(player: player, startupFiles: startupFiles));
+  if (startupFiles.isEmpty) unawaited(player.restoreAudioSettings());
 }

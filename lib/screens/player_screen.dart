@@ -18,6 +18,7 @@ import '../services/heart_rate_sensor_service.dart';
 import '../services/library_duplicate_filter.dart';
 import '../services/library_service.dart';
 import '../services/music_scanner.dart';
+import '../services/windows_audio_files.dart';
 import '../services/settings_service.dart';
 import '../services/spinning_playlist_service.dart';
 import '../services/spinning_session_controller.dart';
@@ -38,11 +39,13 @@ enum _SortMode { title, artist, album, bpm, year }
 class PlayerScreen extends StatefulWidget {
   final AudioPlayerService player;
   final ValueChanged<bool>? onLibraryVisibilityChanged;
+  final List<String> startupFiles;
 
   const PlayerScreen({
     super.key,
     required this.player,
     this.onLibraryVisibilityChanged,
+    this.startupFiles = const [],
   });
   @override State<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -497,6 +500,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       }
     });
     _libraryRestoreFuture = _restoreLibrary();
+    if (Platform.isWindows && widget.startupFiles.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_openStartupFiles());
+      });
+    }
   }
 
   @override
@@ -1393,6 +1401,38 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _SortMode.bpm => 'BPM',
     _SortMode.year => 'Jahr',
   };
+
+  Future<void> _openStartupFiles() async {
+    try {
+      await _libraryRestoreFuture;
+      if (!mounted) return;
+      final files = await WindowsAudioFiles.existingFromArguments(widget.startupFiles);
+      if (files.isEmpty) {
+        if (mounted) _showPlayerError('Keine abspielbare Audiodatei gefunden.');
+        return;
+      }
+      final scanned = await scanner.scanFiles(files,
+          knownTracks: {for (final track in tracks) track.path: track});
+      if (!mounted) return;
+      final byPath = {for (final track in scanned) track.path: track};
+      final selected = <Track>[
+        for (final file in files)
+          if (byPath[file.path] case final track?) track,
+      ];
+      if (selected.isEmpty) {
+        _showPlayerError('Audiodatei konnte nicht geöffnet werden.');
+        return;
+      }
+      // Opening from Explorer changes only the playback queue, not the
+      // user's persisted music library or playlists.
+      await widget.player.setQueue(selected, preserveCurrent: false);
+      if (!mounted) return;
+      setState(() {});
+      await widget.player.play();
+    } catch (_) {
+      if (mounted) _showPlayerError('Audiodatei konnte nicht geöffnet werden.');
+    }
+  }
 
   Future<void> addFiles() async {
     final r = await FilePicker.platform.pickFiles(

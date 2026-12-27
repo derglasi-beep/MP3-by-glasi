@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../services/audio_player_service.dart';
@@ -9,6 +10,7 @@ import '../services/training_secure_storage.dart';
 import '../services/spinning_session_history_service.dart';
 import '../services/custom_bpm_profile_service.dart';
 import '../widgets/training_privacy_notice.dart';
+import '../widgets/windows_default_app_notice.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AudioPlayerService player;
@@ -322,6 +324,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
         '0 s = Aus. Im Spinning-Modus bleibt Crossfade ausgeschaltet.',
       ),
       const Divider(height: 32),
+      if (Platform.isWindows) ...[
+        Text('Windows', style: Theme.of(context).textTheme.headlineSmall),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.library_music_outlined),
+          title: const Text('Als Standard-Musikplayer festlegen'),
+          subtitle: const Text('Öffnet Windows-Standard-Apps für die Dateizuordnung.'),
+          trailing: const Icon(Icons.open_in_new),
+          onTap: () => WindowsDefaultAppNotice.openSettings(context),
+        ),
+        const Divider(height: 32),
+      ],
       Text('Datenschutz', style: Theme.of(context).textTheme.headlineSmall),
       ValueListenableBuilder<bool>(
         valueListenable: TrainingPrivacyService.consent,
