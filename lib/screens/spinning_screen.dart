@@ -15,6 +15,7 @@ import '../services/heart_rate_sensor_service.dart';
 import '../services/export_file_service.dart';
 import '../services/library_service.dart';
 import '../services/spinning_playlist_service.dart';
+import '../services/spinning_plan_review.dart';
 import '../services/spinning_session_controller.dart';
 import '../services/timed_interval_schedule.dart';
 import '../services/spinning_transfer_service.dart';
@@ -2370,9 +2371,92 @@ class _SpinningScreenState extends State<SpinningScreen> {
     });
   }
 
+  SpinningPlanReview _reviewPlan(SpinningPlan p) =>
+      SpinningPlanReview.inspect(
+        p,
+        timed: trainingProfile == SpinningTrainingProfile.interval &&
+            _activeCustomProfile == null &&
+            intervalPreset != TimedIntervalPreset.songs,
+      );
+
+  String _reviewDuration(Duration value) =>
+      '${value.inMinutes}:${(value.inSeconds % 60).toString().padLeft(2, '0')} min';
+
+  String _reviewPhaseList(List<SpinningPhase> phases) =>
+      phases.isEmpty ? '–' : phases.map(_phaseLabel).join(' → ');
+
+  Widget _planReviewCard(SpinningPlan p) {
+    final review = _reviewPlan(p);
+    final theme = Theme.of(context);
+    final warn = review.needsPhaseReview || review.hasPhaseConflict;
+    final unknown = review.unknownDurationCount;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(warn ? Icons.warning_amber_rounded : Icons.fact_check_outlined,
+                  color: warn ? theme.colorScheme.error : theme.colorScheme.primary),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Session-Check', style: theme.textTheme.titleMedium)),
+            ]),
+            const SizedBox(height: 8),
+            Text('Trainingsziel: ${_reviewDuration(p.duration)}'),
+            Text('Musikdauer: ${unknown > 0 ? 'mindestens ' : ''}${_reviewDuration(review.knownMusicDuration)}'),
+            if (unknown > 0) Text('$unknown Titel ohne bekannte Dauer'),
+            Text('Musikdauer vor Crossfade und Tempoänderungen.',
+                style: theme.textTheme.bodySmall),
+            if (review.timed) ...[
+              const SizedBox(height: 8),
+              const Text('Zeitgesteuerte Intervalle: Phasen folgen dem Trainingszeitplan.'),
+            ] else ...[
+              const SizedBox(height: 8),
+              Text('Geplant: ${_reviewPhaseList(review.plannedBlocks)}'),
+              Text('Titelfolge: ${_reviewPhaseList(review.selectedBlocks)}'),
+              if (review.missingBlocks.isNotEmpty)
+                Text('Fehlende oder falsch platzierte Abschnitte: ${_reviewPhaseList(review.missingBlocks)}',
+                    style: TextStyle(color: theme.colorScheme.error)),
+              if (review.unassignedTracks > 0)
+                Text('${review.unassignedTracks} Titel ohne eindeutige Phase.',
+                    style: TextStyle(color: theme.colorScheme.error)),
+              if (review.hasPhaseConflict)
+                Text('Derselbe Titel ist verschiedenen Phasen zugeordnet: ${review.conflictingTrackTitles.join(', ')}. Bitte die Titelfolge korrigieren.',
+                    style: TextStyle(color: theme.colorScheme.error))
+              else if (!warn)
+                const Text('Phasenfolge stimmt mit der Planung überein.'),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _start() async {
     final p = plan;
     if (p == null || p.tracks.isEmpty) return;
+    final review = _reviewPlan(p);
+    if (review.hasPhaseConflict) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Bitte Titel mit widersprüchlichen Phasen vor dem Start korrigieren.'),
+      ));
+      return;
+    }
+    if (review.needsPhaseReview) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Phasenfolge weicht ab'),
+          content: const Text('Die Titelfolge entspricht nicht vollständig der Planung. Möchtest du sie trotzdem starten?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Bearbeiten')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Trotzdem starten')),
+          ],
+        ),
+      );
+      if (!mounted || proceed != true || !identical(plan, p)) return;
+    }
 
     await widget.player.setQueue(
       p.tracks,
@@ -2865,6 +2949,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
       ]))),
       if (p != null) ...[
         const SizedBox(height: 14),
+        _planReviewCard(p),
+        const SizedBox(height: 10),
         _CurveCard(
           plan: p,
           profile: trainingProfile,

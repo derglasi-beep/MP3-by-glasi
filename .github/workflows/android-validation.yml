@@ -1,0 +1,36 @@
+name: Android validation
+
+on:
+  push:
+    branches:
+      - feature/privacy-health-store-20261226
+    paths:
+      - "lib/**"
+      - "test/**"
+      - "android/**"
+      - "pubspec.yaml"
+      - ".github/workflows/android-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Test training logic and privacy
+        run: flutter test test/spinning_plan_review_test.dart test/timed_interval_schedule_test.dart test/live_heart_rate_readout_test.dart test/training_secure_storage_test.dart test/spinning_session_history_service_test.dart
+      - name: Build Android debug APK (validation only)
+        run: flutter build apk --debug

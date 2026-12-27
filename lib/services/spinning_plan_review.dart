@@ -1,0 +1,120 @@
+import 'spinning_playlist_service.dart';
+
+/// Review the actual playlist before playback; source durations exclude
+/// crossfade and playback-speed adjustments.
+class SpinningPlanReview {
+  final Duration knownMusicDuration;
+  final int unknownDurationCount;
+  final List<SpinningPhase> plannedBlocks;
+  final List<SpinningPhase> selectedBlocks;
+  final List<SpinningPhase> missingBlocks;
+  final List<String> conflictingTrackTitles;
+  final int unassignedTracks;
+  final bool timed;
+  const SpinningPlanReview._({
+    required this.knownMusicDuration,
+    required this.unknownDurationCount,
+    required this.plannedBlocks,
+    required this.selectedBlocks,
+    required this.missingBlocks,
+    required this.conflictingTrackTitles,
+    required this.unassignedTracks,
+    required this.timed,
+  });
+
+  bool get phaseOrderDiffers {
+    if (timed || plannedBlocks.isEmpty) return false;
+    if (plannedBlocks.length != selectedBlocks.length) return true;
+    for (var i = 0; i < plannedBlocks.length; i++) {
+      if (plannedBlocks[i] != selectedBlocks[i]) return true;
+    }
+    return false;
+  }
+
+  bool get needsPhaseReview => !timed &&
+      (phaseOrderDiffers || unassignedTracks > 0);
+
+  // The song-controlled live controller keys phases by track ID.
+  bool get hasPhaseConflict => !timed && conflictingTrackTitles.isNotEmpty;
+
+  static List<SpinningPhase> _blocks(Iterable<SpinningPhase> phases) {
+    final result = <SpinningPhase>[];
+    for (final phase in phases) {
+      if (result.isEmpty || result.last != phase) result.add(phase);
+    }
+    return result;
+  }
+
+  factory SpinningPlanReview.inspect(SpinningPlan plan, {bool timed = false}) {
+    var known = Duration.zero;
+    var unknown = 0;
+    for (final track in plan.tracks) {
+      final duration = track.duration;
+      if (duration == null || duration <= Duration.zero) {
+        unknown++;
+      } else {
+        known += duration;
+      }
+    }
+    final planned = _blocks(plan.curve.isNotEmpty
+        ? plan.curve.where((p) => p.position < plan.duration).map((p) => p.phase)
+        : plan.phases
+            .where((p) => (plan.phaseDurations[p.phase] ?? Duration.zero) > Duration.zero)
+            .map((p) => p.phase));
+    final actual = <SpinningPhase>[];
+    final seen = <String, SpinningPhase>{};
+    final conflicts = <String, String>{};
+    var unassigned = 0;
+    for (var i = 0; i < plan.tracks.length; i++) {
+      final track = plan.tracks[i];
+      if (i >= plan.selections.length ||
+          plan.selections[i].track.id != track.id) {
+        unassigned++;
+        continue;
+      }
+      final phase = plan.selections[i].phase;
+      actual.add(phase);
+      final previous = seen[track.id];
+      if (previous != null && previous != phase) {
+        conflicts[track.id] = track.title;
+      }
+      seen[track.id] = phase;
+    }
+    final selected = _blocks(actual);
+    // Longest ordered common subsequence keeps repeated blocks distinct.
+    final dp = List.generate(planned.length + 1,
+        (_) => List<int>.filled(selected.length + 1, 0));
+    for (var i = planned.length - 1; i >= 0; i--) {
+      for (var j = selected.length - 1; j >= 0; j--) {
+        dp[i][j] = planned[i] == selected[j]
+            ? 1 + dp[i + 1][j + 1]
+            : dp[i + 1][j] >= dp[i][j + 1]
+                ? dp[i + 1][j]
+                : dp[i][j + 1];
+      }
+    }
+    final missing = <SpinningPhase>[];
+    var i = 0;
+    var j = 0;
+    while (i < planned.length) {
+      if (j < selected.length && planned[i] == selected[j]) {
+        i++;
+        j++;
+      } else if (j < selected.length && dp[i][j + 1] > dp[i + 1][j]) {
+        j++;
+      } else {
+        missing.add(planned[i++]);
+      }
+    }
+    return SpinningPlanReview._(
+      knownMusicDuration: known,
+      unknownDurationCount: unknown,
+      plannedBlocks: List.unmodifiable(planned),
+      selectedBlocks: List.unmodifiable(selected),
+      missingBlocks: List.unmodifiable(missing),
+      conflictingTrackTitles: List.unmodifiable(conflicts.values),
+      unassignedTracks: unassigned,
+      timed: timed,
+    );
+  }
+}
