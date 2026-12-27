@@ -31,6 +31,17 @@ void main() {
     }
   });
 
+  test('UNC and quoted Explorer arguments keep spaces and Unicode intact', () {
+    const unc = r'\\MYNAS\Musik\Ein Album\ 01 - Über den Wolken.mp3';
+    expect(WindowsAudioFiles.audioArguments([unc, '"$unc"', '--flag']),
+        [unc, unc]);
+    expect(WindowsAudioFiles.normalizeArgument('file://MYNAS/Musik/Ein%20Album/01.mp3'),
+        r'\\MYNAS\Musik\Ein Album\01.mp3');
+    final track = WindowsAudioFiles.provisionalTrack(File(unc));
+    expect(track.path, unc);
+    expect(track.title, ' 01 - Über den Wolken');
+  });
+
   test('MSIX and EXE installer register the same supported audio types', () {
     final manifest = File('installer/windows/msix/AppxManifest.xml').readAsStringSync();
     final installer = File('installer/windows/mp3_by_glasi.iss').readAsStringSync();

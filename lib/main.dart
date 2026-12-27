@@ -11,6 +11,7 @@ import 'services/audio_handler.dart';
 import 'services/audio_player_service.dart';
 import 'services/training_privacy_service.dart';
 import 'services/training_secure_storage.dart';
+import 'services/windows_audio_files.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,7 +44,9 @@ Future<void> main(List<String> arguments) async {
   final session = await AudioSession.instance;
   await session.configure(AudioSessionConfiguration.music());
 
-  final startupFiles = Platform.isWindows ? arguments : const <String>[];
+  final startupFiles = Platform.isWindows
+      ? WindowsAudioFiles.startupArguments(arguments)
+      : const <String>[];
   if (startupFiles.isNotEmpty) {
     // When launched from Explorer, apply audio settings before autoplay.
     try { await player.restoreAudioSettings(); } catch (_) {}

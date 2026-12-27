@@ -499,12 +499,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         unawaited(_loadArtworkInBackground());
       }
     });
-    _libraryRestoreFuture = _restoreLibrary();
-    if (Platform.isWindows && widget.startupFiles.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_openStartupFiles());
-      });
-    }
+    _libraryRestoreFuture = _initializePlaybackAndLibrary();
   }
 
   @override
@@ -606,7 +601,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     super.dispose();
   }
 
-  Future<void> _restoreLibrary() async {
+  Future<void> _initializePlaybackAndLibrary() async {
+    if (!Platform.isWindows || widget.startupFiles.isEmpty) {
+      await _restoreLibrary();
+      return;
+    }
+    // Explorer playback must not wait for a potentially huge NAS library.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    final opened = await _openStartupFiles();
+    if (!mounted) return;
+    await _restoreLibrary(restorePlaybackQueue: !opened);
+  }
+
+  Future<void> _restoreLibrary({bool restorePlaybackQueue = true}) async {
     await _reloadSpinningPhases();
     final results = await Future.wait([
       library.loadTracks(),
@@ -690,6 +698,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (!Platform.isWindows && valid.length != saved.length) {
       await library.saveTracks(valid);
     }
+    // A shell-opened track stays selected even if absent from the library.
+    if (!restorePlaybackQueue) return;
     final lastTrackId = await settings.lastTrackId;
     final lastIndex = lastTrackId == null ? -1 : _trackIndex(lastTrackId);
     debugPrint(
@@ -1402,35 +1412,53 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _SortMode.year => 'Jahr',
   };
 
-  Future<void> _openStartupFiles() async {
+  Future<bool> _openStartupFiles() async {
     try {
-      await _libraryRestoreFuture;
-      if (!mounted) return;
       final files = await WindowsAudioFiles.existingFromArguments(widget.startupFiles);
+      if (!mounted) return false;
       if (files.isEmpty) {
-        if (mounted) _showPlayerError('Keine abspielbare Audiodatei gefunden.');
-        return;
+        _showPlayerError('Die übergebene Audiodatei ist nicht erreichbar.');
+        return false;
       }
-      final scanned = await scanner.scanFiles(files,
-          knownTracks: {for (final track in tracks) track.path: track});
-      if (!mounted) return;
-      final byPath = {for (final track in scanned) track.path: track};
-      final selected = <Track>[
-        for (final file in files)
-          if (byPath[file.path] case final track?) track,
-      ];
-      if (selected.isEmpty) {
-        _showPlayerError('Audiodatei konnte nicht geöffnet werden.');
-        return;
-      }
-      // Opening from Explorer changes only the playback queue, not the
-      // user's persisted music library or playlists.
-      await widget.player.setQueue(selected, preserveCurrent: false);
-      if (!mounted) return;
+      final selected = files.map(WindowsAudioFiles.provisionalTrack).toList();
+      // Publish the filename immediately. Metadata and folder artwork on a
+      // NAS can take seconds; neither is required for the native decoder.
+      await widget.player.setQueue(
+        selected, load: false, preserveCurrent: false,
+      );
+      if (!mounted) return false;
       setState(() {});
-      await widget.player.play();
-    } catch (_) {
-      if (mounted) _showPlayerError('Audiodatei konnte nicht geöffnet werden.');
+      unawaited(widget.player.play().catchError((Object error, StackTrace stack) {
+        debugPrint('[Explorer] Audio load failed: $error');
+        if (mounted) _showPlayerError('Übergebener Titel konnte nicht abgespielt werden: $error');
+      }));
+      unawaited(_hydrateStartupFiles(files));
+      return true;
+    } catch (error) {
+      debugPrint('[Explorer] Open failed: $error');
+      if (mounted) _showPlayerError('Audiodatei konnte nicht geöffnet werden: $error');
+      return false;
+    }
+  }
+
+  Future<void> _hydrateStartupFiles(List<File> files) async {
+    try {
+      final scanned = await scanner.scanFiles(files, loadArtwork: false,
+          networkOptimized: true);
+      if (!mounted) return;
+      for (final track in scanned) {
+        widget.player.updateTrack(track);
+      }
+      final current = widget.player.currentTrack;
+      if (current == null || !scanned.any((track) => track.id == current.id)) return;
+      final artwork = await scanner.loadArtwork(current.path);
+      if (!mounted || artwork == null || artwork.isEmpty) return;
+      final live = widget.player.currentTrack;
+      if (live != null && live.id == current.id) {
+        widget.player.updateTrack(live.copyWith(artwork: artwork));
+      }
+    } catch (error) {
+      debugPrint('[Explorer] Metadata unavailable: $error');
     }
   }
 

@@ -1,7 +1,7 @@
 name: mp3_by_glasi
 description: Cross-platform PowerAmp-inspired music player for Android, Windows and Linux.
 publish_to: "none"
-version: 0.5.54+59
+version: 0.5.55+60
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
@@ -22,6 +22,7 @@ dependencies:
   flutter_web_auth_2: ^5.1.0
   http: ^1.6.0
   crypto: ^3.0.7
+  ffi: ^2.1.4
   flutter_secure_storage: ^10.3.4
   url_launcher: ^6.3.2
   audio_service: ^0.18.19
