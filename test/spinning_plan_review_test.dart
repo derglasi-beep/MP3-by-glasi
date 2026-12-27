@@ -3,6 +3,7 @@ import 'package:mp3_by_glasi/models/track.dart';
 import 'package:mp3_by_glasi/services/spinning_playlist_service.dart';
 import 'package:mp3_by_glasi/services/spinning_plan_review.dart';
 import 'package:mp3_by_glasi/services/spinning_plan_repair.dart';
+import 'package:mp3_by_glasi/services/spinning_duration_adjustment.dart';
 
 const warm = SpinningPhase.warmup;
 const build = SpinningPhase.build;
@@ -31,6 +32,75 @@ SpinningPlan plan(List<SpinningPhase> intended,
 );
 
 void main() {
+  test('duration adjustment adds a missing minute without replacing songs', () {
+    final p = plan([warm, build], [
+      (track: song('a', seconds: 180), phase: warm),
+      (track: song('b', seconds: 120), phase: build),
+    ]);
+    final result = SpinningDurationAdjustment.propose(p, [song('extra', seconds: 60)])!;
+    expect(result.removed, isNull);
+    expect(result.added!.id, 'extra');
+    expect(SpinningPlanReview.inspect(result.plan).knownMusicDuration, p.duration);
+    expect(result.plan.tracks.where((t) => t.id != 'extra').map((t) => t.id), ['a', 'b']);
+  });
+
+  test('duration adjustment removes only a redundant song within a block', () {
+    final p = plan([warm, build, peak], [
+      (track: song('a'), phase: warm),
+      (track: song('b'), phase: build),
+      (track: song('extra', seconds: 60), phase: build),
+      (track: song('c'), phase: peak),
+    ]);
+    final result = SpinningDurationAdjustment.propose(p, [])!;
+    expect(result.removed!.id, 'extra');
+    expect(result.added, isNull);
+    expect(SpinningPlanReview.inspect(result.plan).selectedBlocks, [warm, build, peak]);
+    expect(SpinningPlanReview.inspect(result.plan).knownMusicDuration, p.duration);
+  });
+
+  test('duration adjustment replaces a song without losing a phase', () {
+    final p = plan([warm, build], [
+      (track: song('a'), phase: warm),
+      (track: song('b', seconds: 240), phase: build),
+    ]);
+    final result = SpinningDurationAdjustment.propose(p, [song('shorter')],
+        isEligible: (track, phase) => phase == build)!;
+    expect(result.removed!.id, 'b');
+    expect(result.added!.id, 'shorter');
+    expect(SpinningPlanReview.inspect(result.plan).selectedBlocks, [warm, build]);
+    expect(SpinningPlanReview.inspect(result.plan).knownMusicDuration, p.duration);
+  });
+
+  test('duration adjustment refuses unknown durations or broken phase order', () {
+    final unknown = plan([warm, build], [
+      (track: song('a', seconds: null), phase: warm),
+      (track: song('b'), phase: build),
+    ]);
+    expect(SpinningDurationAdjustment.propose(unknown, [song('new')]), isNull);
+    final broken = plan([warm, build], [(track: song('a'), phase: warm)]);
+    expect(SpinningDurationAdjustment.propose(broken, [song('new')]), isNull);
+  });
+
+  test('duration adjustment cannot remove a singleton repeated phase', () {
+    final p = plan([warm, recovery, peak, recovery], [
+      (track: song('a'), phase: warm),
+      (track: song('b'), phase: recovery),
+      (track: song('c'), phase: peak),
+      (track: song('d', seconds: 360), phase: recovery),
+    ]);
+    expect(SpinningDurationAdjustment.propose(p, []), isNull);
+  });
+
+  test('duration adjustment refuses an ineligible or non-improving candidate', () {
+    final p = plan([warm, build], [
+      (track: song('a'), phase: warm),
+      (track: song('b', seconds: 175), phase: build),
+    ]);
+    expect(SpinningDurationAdjustment.propose(p, [song('blocked', seconds: 5)],
+        isEligible: (_, _) => false), isNull);
+    expect(SpinningDurationAdjustment.propose(p, [song('long', seconds: 500)]), isNull);
+  });
+
   test('repair reorders originals without adding new songs', () {
     final p = plan([warm, build, peak, cool], [
       (track: song('a'), phase: warm), (track: song('c'), phase: peak),
