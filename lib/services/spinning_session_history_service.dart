@@ -7,6 +7,15 @@ class SpinningSessionHistoryEntry {
   final String id;
   final DateTime startedAt;
   final int durationSeconds;
+  // Planning snapshot, absent for history recorded before this feature.
+  final int? plannedDurationSeconds;
+  final int? estimatedPlaybackSeconds;
+  final bool timedSession;
+  int? get goalDeviationSeconds => plannedDurationSeconds == null
+      ? null : durationSeconds - plannedDurationSeconds!;
+  // A stopped session or a clock-driven session is not a full playlist pass.
+  int? get estimateDeviationSeconds => !completed || timedSession || estimatedPlaybackSeconds == null
+      ? null : durationSeconds - estimatedPlaybackSeconds!;
   // Wall-clock span including interruptions; null for older recordings.
   final int? elapsedSeconds;
   // Alternating actual timer starts/stops, in seconds since first playback.
@@ -31,6 +40,9 @@ class SpinningSessionHistoryEntry {
     required this.id,
     required this.startedAt,
     required this.durationSeconds,
+    this.plannedDurationSeconds,
+    this.estimatedPlaybackSeconds,
+    this.timedSession = false,
     this.elapsedSeconds,
     this.timerTransitions = const [],
     required this.averageHeartRate,
@@ -49,6 +61,8 @@ class SpinningSessionHistoryEntry {
   SpinningSessionHistoryEntry withoutHeartRate() => SpinningSessionHistoryEntry(
     id: id, startedAt: startedAt, durationSeconds: durationSeconds,
     elapsedSeconds: elapsedSeconds, timerTransitions: timerTransitions,
+    plannedDurationSeconds: plannedDurationSeconds,
+    estimatedPlaybackSeconds: estimatedPlaybackSeconds, timedSession: timedSession,
     averageHeartRate: null, maxHeartRate: null, configuredMaxHeartRate: null,
     zoneSeconds: const {}, tracks: tracks, completed: completed,
     name: name, note: note,
@@ -112,6 +126,9 @@ class SpinningSessionHistoryEntry {
       durationSeconds:
           (json['durationSeconds'] as num?)?.toInt() ?? 0,
       elapsedSeconds: (json['elapsedSeconds'] as num?)?.toInt(),
+      plannedDurationSeconds: _positiveSeconds(json['plannedDurationSeconds']),
+      estimatedPlaybackSeconds: _positiveSeconds(json['estimatedPlaybackSeconds']),
+      timedSession: json['timedSession'] == true,
       timerTransitions: json['timerTransitions'] is List
           ? (json['timerTransitions'] as List).whereType<int>().toList(growable: false)
           : const [],
@@ -131,10 +148,19 @@ class SpinningSessionHistoryEntry {
     );
   }
 
+  static int? _positiveSeconds(Object? raw) {
+    if (raw is! num || !raw.isFinite || raw <= 0) return null;
+    final seconds = raw.toInt();
+    return seconds > 0 ? seconds : null;
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'startedAt': startedAt.toUtc().toIso8601String(),
         'durationSeconds': durationSeconds,
+        if (plannedDurationSeconds != null) 'plannedDurationSeconds': plannedDurationSeconds,
+        if (estimatedPlaybackSeconds != null) 'estimatedPlaybackSeconds': estimatedPlaybackSeconds,
+        if (timedSession) 'timedSession': true,
         if (elapsedSeconds != null) 'elapsedSeconds': elapsedSeconds,
         if (timerTransitions.isNotEmpty) 'timerTransitions': timerTransitions,
         'averageHeartRate': averageHeartRate,
@@ -331,6 +357,9 @@ class SpinningSessionHistoryService {
                 id: entry.id,
                 startedAt: entry.startedAt,
                 durationSeconds: entry.durationSeconds,
+                plannedDurationSeconds: entry.plannedDurationSeconds,
+                estimatedPlaybackSeconds: entry.estimatedPlaybackSeconds,
+                timedSession: entry.timedSession,
                 elapsedSeconds: entry.elapsedSeconds,
                 timerTransitions: entry.timerTransitions,
                 averageHeartRate: entry.averageHeartRate,

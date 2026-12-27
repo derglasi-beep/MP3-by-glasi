@@ -32,6 +32,58 @@ void main() {
         completed: true,
       );
 
+  test('planning snapshot survives reload, note edits and pulse removal', () async {
+    final service = SpinningSessionHistoryService();
+    final planned = SpinningSessionHistoryEntry.fromJson(session(11).toJson()
+        ..['plannedDurationSeconds'] = 1860
+        ..['estimatedPlaybackSeconds'] = 1780);
+    await service.add(planned);
+    await service.updateDetails(id: '11', name: 'Test', note: 'Notiz');
+    final restored = (await service.load()).single;
+    expect(restored.plannedDurationSeconds, 1860);
+    expect(restored.estimatedPlaybackSeconds, 1780);
+    expect(restored.goalDeviationSeconds, -60);
+    expect(restored.estimateDeviationSeconds, 20);
+    final stripped = restored.withoutHeartRate();
+    expect(stripped.plannedDurationSeconds, 1860);
+    expect(stripped.estimatedPlaybackSeconds, 1780);
+    expect(stripped.averageHeartRate, isNull);
+  });
+
+  test('legacy history has no invented planning snapshot', () {
+    final restored = SpinningSessionHistoryEntry.fromJson(session(12).toJson());
+    expect(restored.plannedDurationSeconds, isNull);
+    expect(restored.estimatedPlaybackSeconds, isNull);
+    expect(restored.goalDeviationSeconds, isNull);
+    expect(restored.estimateDeviationSeconds, isNull);
+    expect(restored.toJson().containsKey('plannedDurationSeconds'), isFalse);
+  });
+
+  test('timed and stopped sessions do not report playlist prediction error', () {
+    for (final raw in [
+      session(13).toJson()..['timedSession'] = true,
+      session(14).toJson()..['completed'] = false,
+    ]) {
+      raw['plannedDurationSeconds'] = 1860;
+      raw['estimatedPlaybackSeconds'] = 1780;
+      final restored = SpinningSessionHistoryEntry.fromJson(raw);
+      expect(restored.goalDeviationSeconds, -60);
+      expect(restored.estimateDeviationSeconds, isNull);
+      final reloaded = SpinningSessionHistoryEntry.fromJson(restored.toJson());
+      expect(reloaded.timedSession, restored.timedSession);
+      expect(reloaded.estimateDeviationSeconds, isNull);
+    }
+  });
+
+  test('invalid planning metadata does not discard an old session', () {
+    final restored = SpinningSessionHistoryEntry.fromJson(session(15).toJson()
+        ..['plannedDurationSeconds'] = -1
+        ..['estimatedPlaybackSeconds'] = 'unknown');
+    expect(restored.id, '15');
+    expect(restored.plannedDurationSeconds, isNull);
+    expect(restored.estimatedPlaybackSeconds, isNull);
+  });
+
   test('new history uses compact pulse arrays and restores every sample', () async {
     final service = SpinningSessionHistoryService();
     await service.add(session(9));

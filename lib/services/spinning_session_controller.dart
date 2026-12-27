@@ -6,6 +6,7 @@ import '../models/track.dart';
 import 'audio_player_service.dart';
 import 'heart_rate_sensor_service.dart';
 import 'spinning_playlist_service.dart';
+import 'spinning_playback_timing.dart';
 import 'spinning_session_history_service.dart';
 import 'timed_interval_schedule.dart';
 import 'training_privacy_service.dart';
@@ -27,6 +28,7 @@ class SpinningSessionController {
   final TimedIntervalPreset intervalPreset;
   final TimedIntervalConfig? intervalConfig;
   late final TimedIntervalSchedule timedSchedule;
+  late final int? _initialEstimatedPlaybackSeconds;
   int? _maxHeartRate;
   int? get maxHeartRate => TrainingPrivacyService.allowed ? _maxHeartRate : null;
   final List<Track> library;
@@ -134,6 +136,15 @@ class SpinningSessionController {
           : TimedIntervalPreset.songs,
       config: intervalConfig,
     );
+    // Freeze the estimate before the workout starts. Changes to live
+    // playback settings must not rewrite this historical comparison.
+    final timing = SpinningPlaybackTiming(
+      crossfadeSeconds: player.crossfadeEnabled ? player.crossfadeSeconds : 0,
+      speed: player.audio.speed,
+    );
+    _initialEstimatedPlaybackSeconds = plan.tracks.isNotEmpty &&
+        plan.tracks.every((track) => track.duration != null && track.duration! > Duration.zero)
+        ? timing.estimate(plan.tracks).inSeconds : null;
     _previousShuffle = player.shuffle;
     _previousLoopMode = player.loopMode;
     player.shuffle = false;
@@ -625,6 +636,9 @@ class SpinningSessionController {
         id: startedAt.microsecondsSinceEpoch.toString(),
         startedAt: startedAt,
         durationSeconds: seconds,
+        plannedDurationSeconds: plan.duration.inSeconds,
+        estimatedPlaybackSeconds: _initialEstimatedPlaybackSeconds,
+        timedSession: usesTimedIntervals,
         timerTransitions: List.unmodifiable(_timerTransitions),
         elapsedSeconds: (_finishedAt ?? DateTime.now()).difference(startedAt).inSeconds,
         averageHeartRate: average,

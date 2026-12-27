@@ -43,6 +43,9 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
     return '$minutes:${secs.toString().padLeft(2, '0')}';
   }
 
+  String _signedDuration(int seconds) =>
+      '${seconds > 0 ? '+' : seconds < 0 ? '−' : ''}${_duration(seconds.abs())}';
+
   String _date(DateTime value) {
     final local = value.toLocal();
     return '${local.day.toString().padLeft(2, '0')}.'
@@ -94,6 +97,14 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
       ['Notiz', entry.note],
       ['Status', entry.completed ? 'abgeschlossen' : 'beendet'],
       ['Dauer', _duration(entry.durationSeconds)],
+      if (entry.plannedDurationSeconds != null) ...[
+        ['Trainingsziel', _duration(entry.plannedDurationSeconds!)],
+        ['Aktiv minus Ziel', _signedDuration(entry.goalDeviationSeconds!)],
+      ],
+      if (entry.estimatedPlaybackSeconds != null)
+        ['Playlist-Prognose bei Start', _duration(entry.estimatedPlaybackSeconds!)],
+      if (entry.estimateDeviationSeconds != null)
+        ['Aktiv minus Prognose', _signedDuration(entry.estimateDeviationSeconds!)],
       if (entry.pauseSeconds != null) ...[
         ['Gesamtdauer', _duration(entry.totalElapsedSeconds)],
         ['Unterbrechungen', _duration(entry.pauseSeconds!)],
@@ -306,6 +317,10 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
         'Zone 5 %',
         'Hauptzone',
         'Titelanzahl',
+        'Trainingsziel',
+        'Playlist-Prognose bei Start',
+        'Aktiv minus Ziel',
+        'Aktiv minus Prognose',
       ],
       for (final entry in entries)
         (() {
@@ -352,6 +367,10 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
             ],
             dominantZone == null ? null : 'Zone $dominantZone',
             entry.tracks.length,
+            entry.plannedDurationSeconds == null ? null : _duration(entry.plannedDurationSeconds!),
+            entry.estimatedPlaybackSeconds == null ? null : _duration(entry.estimatedPlaybackSeconds!),
+            entry.goalDeviationSeconds == null ? null : _signedDuration(entry.goalDeviationSeconds!),
+            entry.estimateDeviationSeconds == null ? null : _signedDuration(entry.estimateDeviationSeconds!),
           ];
         })(),
     ];
@@ -690,16 +709,53 @@ class _SpinningHistoryScreenState extends State<SpinningHistoryScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    if (entry.plannedDurationSeconds != null) ...[
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text('Trainingsdauer im Vergleich',
+                            style: Theme.of(context).textTheme.titleMedium),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8, runSpacing: 8,
+                        children: [
+                          _SummaryChip(icon: Icons.flag_outlined, label: 'Trainingsziel',
+                              value: _duration(entry.plannedDurationSeconds!)),
+                          _SummaryChip(icon: Icons.queue_music, label: 'Prognose bei Start',
+                              value: entry.estimatedPlaybackSeconds == null ? '—' : _duration(entry.estimatedPlaybackSeconds!)),
+                          _SummaryChip(icon: Icons.timer_outlined, label: 'Tatsächlich aktiv',
+                              value: _duration(entry.durationSeconds)),
+                          _SummaryChip(icon: Icons.compare_arrows, label: 'Aktiv minus Ziel',
+                              value: _signedDuration(entry.goalDeviationSeconds!)),
+                          if (entry.estimateDeviationSeconds != null)
+                            _SummaryChip(icon: Icons.compare_arrows, label: 'Aktiv minus Prognose',
+                                value: _signedDuration(entry.estimateDeviationSeconds!)),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Align(alignment: Alignment.centerLeft, child: Text(
+                        entry.timedSession
+                            ? 'Prognose für einen Playlist-Durchlauf; die Session ist zeitgesteuert.'
+                            : !entry.completed
+                                ? 'Vorzeitig beendet; Abweichung zur Prognose wird nicht bewertet.'
+                                : entry.estimatedPlaybackSeconds == null
+                                    ? 'Keine vollständige Laufzeitprognose verfügbar.'
+                                    : 'Aktive Wiedergabezeit ohne Unterbrechungen. Manuelle Wechsel und geänderte Wiedergabeeinstellungen können die Prognoseabweichung beeinflussen.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      )),
+                      const SizedBox(height: 10),
+                    ],
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       alignment: WrapAlignment.center,
                       children: [
-                        _SummaryChip(
-                          icon: Icons.timer_outlined,
-                          label: 'Aktiv',
-                          value: _duration(entry.durationSeconds),
-                        ),
+                        if (entry.plannedDurationSeconds == null)
+                          _SummaryChip(
+                            icon: Icons.timer_outlined,
+                            label: 'Aktiv',
+                            value: _duration(entry.durationSeconds),
+                          ),
                         if (entry.pauseSeconds != null) ...[
                           _SummaryChip(
                             icon: Icons.schedule,
