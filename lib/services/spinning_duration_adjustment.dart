@@ -20,7 +20,7 @@ class SpinningDurationAdjustment {
       review.plannedBlocks.isNotEmpty && plan.tracks.isNotEmpty &&
       review.unknownDurationCount == 0 &&
       plan.tracks.length == plan.selections.length &&
-      (review.knownMusicDuration - plan.duration).inSeconds != 0;
+      !review.durationWithinBuffer(plan.duration);
 
   static SpinningDurationAdjustment? propose(
     SpinningPlan plan, Iterable<Track> library, {
@@ -30,7 +30,10 @@ class SpinningDurationAdjustment {
     if (!canAdjust(plan, review)) return null;
     final total = review.knownMusicDuration.inMilliseconds;
     final target = plan.duration.inMilliseconds;
-    var bestError = (total - target).abs();
+    int outsideBuffer(int ms) => SpinningPlanReview.durationOutsideBuffer(
+        Duration(milliseconds: ms), plan.duration).inMilliseconds;
+    var bestError = outsideBuffer(total);
+    var bestNominalError = (total - target).abs();
     int? bestIndex;
     Track? bestAdded;
     var bestRemove = false;
@@ -68,12 +71,17 @@ class SpinningDurationAdjustment {
     void consider(int index, {Track? add, bool remove = false, double tempo = 0}) {
       final oldMs = remove ? plan.tracks[index].duration!.inMilliseconds : 0;
       final newMs = add?.duration?.inMilliseconds ?? 0;
-      final error = (total - oldMs + newMs - target).abs();
+      final candidateTotal = total - oldMs + newMs;
+      final error = outsideBuffer(candidateTotal);
+      final nominalError = (candidateTotal - target).abs();
       // Prefer keeping original songs on ties, then the better tempo match.
       final cost = remove ? (add == null ? 1 : 2) : 0;
       if (error < bestError || (bestIndex != null && error == bestError &&
-          (cost < bestCost || (cost == bestCost && tempo < bestTempo)))) {
+          (cost < bestCost || (cost == bestCost &&
+              (tempo < bestTempo ||
+                  (tempo == bestTempo && nominalError < bestNominalError)))))) {
         bestError = error;
+        bestNominalError = nominalError;
         bestIndex = index;
         bestAdded = add;
         bestRemove = remove;

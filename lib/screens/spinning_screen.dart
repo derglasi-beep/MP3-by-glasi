@@ -2452,7 +2452,10 @@ class _SpinningScreenState extends State<SpinningScreen> {
     if (review.unknownDurationCount > 0) {
       return 'Zeitabweichung nicht vollständig bestimmbar.';
     }
-    if (delta.inSeconds.abs() == 0) return 'Musikdauer entspricht dem Trainingsziel.';
+    if (review.durationWithinBuffer(p.duration)) {
+      if (delta.inSeconds.abs() == 0) return 'Musikdauer entspricht dem Trainingsziel.';
+      return 'Musikdauer im Zeitpuffer (${_reviewDuration(delta.abs())} ${delta.isNegative ? 'kürzer' : 'länger'}).';
+    }
     return '${_reviewDuration(delta.abs())} ${delta.isNegative ? 'zu kurz' : 'zu lang'}';
   }
 
@@ -2478,7 +2481,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Ziel: ${_reviewDuration(p.duration)}'),
+              Text('Ziel: ${_reviewDuration(p.duration)} (−2 / +1 min)'),
               Text('Bisher: ${_reviewDuration(current.knownMusicDuration)}'),
               Text('Vorschlag: ${_reviewDuration(proposed.knownMusicDuration)}'),
               Text(_durationDeltaText(result.plan, proposed)),
@@ -2512,6 +2515,7 @@ class _SpinningScreenState extends State<SpinningScreen> {
     final theme = Theme.of(context);
     final warn = review.needsPhaseReview || review.hasPhaseConflict;
     final unknown = review.unknownDurationCount;
+    final durationWarn = !review.timed && unknown == 0 && !review.durationWithinBuffer(p.duration);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -2519,8 +2523,8 @@ class _SpinningScreenState extends State<SpinningScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              Icon(warn ? Icons.warning_amber_rounded : Icons.fact_check_outlined,
-                  color: warn ? theme.colorScheme.error : theme.colorScheme.primary),
+              Icon(warn || durationWarn ? Icons.warning_amber_rounded : Icons.fact_check_outlined,
+                  color: warn || durationWarn ? theme.colorScheme.error : theme.colorScheme.primary),
               const SizedBox(width: 8),
               Expanded(child: Text('Session-Check', style: theme.textTheme.titleMedium)),
             ]),
@@ -2528,7 +2532,9 @@ class _SpinningScreenState extends State<SpinningScreen> {
             Text('Trainingsziel: ${_reviewDuration(p.duration)}'),
             Text('Musikdauer: ${unknown > 0 ? 'mindestens ' : ''}${_reviewDuration(review.knownMusicDuration)}'),
             if (unknown > 0) Text('$unknown Titel ohne bekannte Dauer'),
-            Text(_durationDeltaText(p, review)),
+            const Text('Zeitpuffer: −2 / +1 min'),
+            Text(_durationDeltaText(p, review),
+                style: durationWarn ? TextStyle(color: theme.colorScheme.error) : null),
             Text('Musikdauer vor Crossfade und Tempoänderungen.',
                 style: theme.textTheme.bodySmall),
             if (review.timed) ...[

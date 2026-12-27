@@ -24,6 +24,23 @@ class SpinningPlanReview {
     required this.problemTrackIndexes,
   });
 
+  // Inclusive source-duration tolerance for all training targets.
+  static const shortTolerance = Duration(minutes: 2);
+  static const longTolerance = Duration(minutes: 1);
+
+  static Duration durationOutsideBuffer(Duration music, Duration target) {
+    final delta = music - target;
+    if (delta.isNegative && delta.abs() > shortTolerance) {
+      return delta.abs() - shortTolerance;
+    }
+    if (delta > longTolerance) return delta - longTolerance;
+    return Duration.zero;
+  }
+
+  bool durationWithinBuffer(Duration target) =>
+      unknownDurationCount == 0 &&
+      durationOutsideBuffer(knownMusicDuration, target) == Duration.zero;
+
   bool get phaseOrderDiffers {
     if (timed || plannedBlocks.isEmpty) return false;
     if (plannedBlocks.length != selectedBlocks.length) return true;

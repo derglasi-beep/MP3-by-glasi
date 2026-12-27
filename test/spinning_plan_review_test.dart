@@ -32,12 +32,52 @@ SpinningPlan plan(List<SpinningPhase> intended,
 );
 
 void main() {
-  test('duration adjustment adds a missing minute without replacing songs', () {
+  test('45 minute buffer includes 43:00 and 46:00 exactly', () {
+    const target = Duration(minutes: 45);
+    for (final seconds in [2580, 2700, 2760]) {
+      expect(SpinningPlanReview.durationOutsideBuffer(
+          Duration(seconds: seconds), target), Duration.zero);
+    }
+    expect(SpinningPlanReview.durationOutsideBuffer(
+        const Duration(minutes: 42, seconds: 59), target),
+        const Duration(seconds: 1));
+    expect(SpinningPlanReview.durationOutsideBuffer(
+        const Duration(minutes: 46, seconds: 1), target),
+        const Duration(seconds: 1));
+  });
+
+  test('no adjustment is offered inside the inclusive duration buffer', () {
+    for (final seconds in [60, 180, 240]) {
+      final p = plan([warm, build], [
+        (track: song('a'), phase: warm),
+        (track: song('b', seconds: seconds), phase: build),
+      ]);
+      final review = SpinningPlanReview.inspect(p);
+      expect(review.durationWithinBuffer(p.duration), isTrue);
+      expect(SpinningDurationAdjustment.canAdjust(p, review), isFalse);
+      expect(SpinningDurationAdjustment.propose(p, [song('extra')]), isNull);
+    }
+  });
+
+  test('duration adjustment prefers preserving songs that fit the buffer', () {
     final p = plan([warm, build], [
-      (track: song('a', seconds: 180), phase: warm),
-      (track: song('b', seconds: 120), phase: build),
+      (track: song('a', seconds: 120), phase: warm),
+      (track: song('b', seconds: 100), phase: build),
     ]);
-    final result = SpinningDurationAdjustment.propose(p, [song('extra', seconds: 60)])!;
+    final result = SpinningDurationAdjustment.propose(p, [
+      song('short', seconds: 60), song('replacement', seconds: 260),
+    ])!;
+    expect(result.removed, isNull);
+    expect(result.added!.id, 'short');
+    expect(SpinningPlanReview.inspect(result.plan).durationWithinBuffer(p.duration), isTrue);
+  });
+
+  test('duration adjustment adds a missing song outside the buffer', () {
+    final p = plan([warm, build], [
+      (track: song('a', seconds: 120), phase: warm),
+      (track: song('b', seconds: 60), phase: build),
+    ]);
+    final result = SpinningDurationAdjustment.propose(p, [song('extra', seconds: 180)])!;
     expect(result.removed, isNull);
     expect(result.added!.id, 'extra');
     expect(SpinningPlanReview.inspect(result.plan).knownMusicDuration, p.duration);
@@ -48,7 +88,7 @@ void main() {
     final p = plan([warm, build, peak], [
       (track: song('a'), phase: warm),
       (track: song('b'), phase: build),
-      (track: song('extra', seconds: 60), phase: build),
+      (track: song('extra', seconds: 120), phase: build),
       (track: song('c'), phase: peak),
     ]);
     final result = SpinningDurationAdjustment.propose(p, [])!;
@@ -61,7 +101,7 @@ void main() {
   test('duration adjustment replaces a song without losing a phase', () {
     final p = plan([warm, build], [
       (track: song('a'), phase: warm),
-      (track: song('b', seconds: 240), phase: build),
+      (track: song('b', seconds: 300), phase: build),
     ]);
     final result = SpinningDurationAdjustment.propose(p, [song('shorter')],
         isEligible: (track, phase) => phase == build)!;
@@ -94,10 +134,10 @@ void main() {
   test('duration adjustment refuses an ineligible or non-improving candidate', () {
     final p = plan([warm, build], [
       (track: song('a'), phase: warm),
-      (track: song('b', seconds: 175), phase: build),
+      (track: song('b', seconds: 20), phase: build),
     ]);
     expect(SpinningDurationAdjustment.propose(p, [song('blocked', seconds: 5)],
-        isEligible: (_, _) => false), isNull);
+        isEligible: (track, phase) => false), isNull);
     expect(SpinningDurationAdjustment.propose(p, [song('long', seconds: 500)]), isNull);
   });
 
